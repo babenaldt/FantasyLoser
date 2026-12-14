@@ -171,7 +171,12 @@ def ensure_dynasty_winprob_stub():
     import json
     path = os.path.join(ASTRO_DATA_DIR, "dynasty_winprob_timeseries.json")
     if os.path.exists(path):
-        return
+        try:
+            with open(path, encoding="utf-8") as handle:
+                json.load(handle)
+            return
+        except (OSError, ValueError):
+            print("  • dynasty_winprob_timeseries.json is not valid JSON; resetting")
     os.makedirs(ASTRO_DATA_DIR, exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
         json.dump({}, handle, indent=2)
