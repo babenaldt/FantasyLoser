@@ -1,0 +1,254 @@
+"""Generate the dynasty playoff bracket (+ Chopped final) for the /playoffs page.
+
+Reads Sleeper directly:
+- winners_bracket for the bracket structure (slots, advancement, winners)
+- weekly matchups for regular-season standings (seeds) and playoff scores
+- chopped_survival_odds.json (written by chopped_week.py) for the two
+  Chopped finalists, enriched with FAAB and scores from the Chopped league
+
+Writes website/public/data/dynasty_bracket.json. Regenerated on every CI
+deploy, so scores and advancement track Sleeper as the playoffs proceed.
+"""
+
+import json
+import os
+import sys
+from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from core_data import ASTRO_DATA_DIR, SleeperAPI, make_request
+from nfl_week_helper import get_current_nfl_week
+
+DYNASTY_LEAGUE_ID = "1312064104759844864"
+CHOPPED_LEAGUE_ID = "1383538112403095552"
+
+# Chopped Week 15 final prizes (commissioner's chart, see AGENTS.md).
+CHOPPED_FINAL_PRIZES = {"first": 385, "second": 64}
+
+ROUND_LABELS = {1: "Quarterfinals", 2: "Semifinals", 3: "Championship"}
+PLACEMENT_LABELS = {1: "Championship", 3: "3rd Place", 5: "5th Place"}
+
+
+def _owner_map(api):
+    users = api.get_users() or []
+    rosters = api.get_rosters() or []
+    names = {u["user_id"]: u.get("display_name") for u in users}
+    return {r["roster_id"]: names.get(r.get("owner_id")) for r in rosters}, rosters
+
+
+def _standings(api, regular_season_weeks):
+    """W-L and points-for per roster from weekly matchup results.
+
+    Roster settings lag the current week, so compute from matchups directly.
+    """
+    table = {}
+    for week in range(1, regular_season_weeks + 1):
+        matchups = api.get_matchups(week) or []
+        by_matchup = {}
+        for entry in matchups:
+            by_matchup.setdefault(entry.get("matchup_id"), []).append(entry)
+            row = table.setdefault(
+                entry["roster_id"], {"wins": 0, "losses": 0, "points_for": 0.0}
+            )
+            row["points_for"] += entry.get("points") or 0.0
+        for pair in by_matchup.values():
+            if len(pair) != 2:
+                continue
+            a, b = pair
+            pa, pb = a.get("points") or 0.0, b.get("points") or 0.0
+            if pa == pb:
+                continue
+            winner, loser = (a, b) if pa > pb else (b, a)
+            table[winner["roster_id"]]["wins"] += 1
+            table[loser["roster_id"]]["losses"] += 1
+    return table
+
+
+def _week_scores(api, week):
+    matchups = api.get_matchups(week) or []
+    return {m["roster_id"]: m.get("points") for m in matchups}
+
+
+def _matchup_label(entry, round_counters):
+    placement = entry.get("p")
+    if placement in PLACEMENT_LABELS and entry["r"] >= 2:
+        return PLACEMENT_LABELS[placement]
+    rnd = entry["r"]
+    round_counters[rnd] = round_counters.get(rnd, 0) + 1
+    prefix = {1: "QF", 2: "SF"}.get(rnd, f"R{rnd}")
+    return f"{prefix}{round_counters[rnd]}"
+
+
+def generate_dynasty_bracket():
+    api = SleeperAPI(DYNASTY_LEAGUE_ID)
+    league = api.get_league() or {}
+    settings = league.get("settings") or {}
+    playoff_week_start = settings.get("playoff_week_start") or 15
+    playoff_teams = settings.get("playoff_teams") or 6
+    current_week = get_current_nfl_week()
+
+    owners, _ = _owner_map(api)
+    standings = _standings(api, playoff_week_start - 1)
+
+    bracket = (
+        make_request(f"{SleeperAPI.BASE_URL}/league/{DYNASTY_LEAGUE_ID}/winners_bracket")
+        or []
+    )
+
+    # Seed labels rank the bracket teams among themselves. Ranking the whole
+    # league can leave a bracket team unseeded when Sleeper's tiebreakers
+    # (or seeding timing) put a non-bracket team ahead of them on points.
+    bracket_roster_ids = {
+        entry[slot]
+        for entry in bracket
+        for slot in ("t1", "t2")
+        if entry.get(slot) is not None
+    }
+    ranked = sorted(
+        bracket_roster_ids,
+        key=lambda rid: (
+            -standings.get(rid, {}).get("wins", 0),
+            -standings.get(rid, {}).get("points_for", 0.0),
+        ),
+    )
+    seeds = {roster_id: i + 1 for i, roster_id in enumerate(ranked[:playoff_teams])}
+
+    # Labels first, so TBD slots can reference them ("Winner QF1").
+    counters = {}
+    labels = {}
+    for entry in sorted(bracket, key=lambda e: (e["r"], e["m"])):
+        labels[entry["m"]] = _matchup_label(entry, counters)
+
+    scores_by_week = {}
+    rounds = {}
+    placement = []
+    for entry in sorted(bracket, key=lambda e: (e["r"], e["m"])):
+        week = playoff_week_start + entry["r"] - 1
+        if week not in scores_by_week:
+            scores_by_week[week] = _week_scores(api, week) if week <= current_week else {}
+        week_scores = scores_by_week[week]
+
+        def slot(roster_id, from_ref):
+            if roster_id is None:
+                if from_ref:
+                    kind, ref = next(iter(from_ref.items()))
+                    verb = "Winner" if kind == "w" else "Loser"
+                    return {"tbd": f"{verb} {labels.get(ref, f'M{ref}')}"}
+                return {"tbd": "TBD"}
+            row = standings.get(roster_id, {})
+            return {
+                "roster_id": roster_id,
+                "name": owners.get(roster_id),
+                "seed": seeds.get(roster_id),
+                "wins": row.get("wins"),
+                "losses": row.get("losses"),
+                "points_for": round(row.get("points_for", 0.0), 2),
+                "score": week_scores.get(roster_id),
+            }
+
+        team1 = slot(entry.get("t1"), entry.get("t1_from"))
+        team2 = slot(entry.get("t2"), entry.get("t2_from"))
+        winner = entry.get("w")
+        if winner is not None:
+            status = "final"
+        elif week == current_week and any(
+            (t.get("score") or 0) > 0 for t in (team1, team2)
+        ):
+            status = "live"
+        else:
+            status = "scheduled"
+
+        matchup = {
+            "id": entry["m"],
+            "label": labels[entry["m"]],
+            "week": week,
+            "status": status,
+            "team1": team1,
+            "team2": team2,
+            "winner_roster_id": winner,
+        }
+        if entry.get("p") in (3, 5):
+            placement.append(matchup)
+        else:
+            rounds.setdefault(entry["r"], []).append(matchup)
+
+    return {
+        "league_name": league.get("name") or "GM Chassis Controls Dynasty",
+        "playoff_week_start": playoff_week_start,
+        "current_week": current_week,
+        "rounds": [
+            {
+                "round": rnd,
+                "label": ROUND_LABELS.get(rnd, f"Round {rnd}"),
+                "week": playoff_week_start + rnd - 1,
+                "matchups": rounds[rnd],
+            }
+            for rnd in sorted(rounds)
+        ],
+        "placement": placement,
+    }
+
+
+def generate_chopped_final():
+    """The two Chopped finalists, from the survival-odds file + Sleeper."""
+    odds_path = os.path.join(ASTRO_DATA_DIR, "chopped_survival_odds.json")
+    try:
+        with open(odds_path, encoding="utf-8") as handle:
+            odds = json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+    teams = odds.get("teams") or []
+    finalists = [t for t in teams if (t.get("p_survive") or 0) >= 0.999]
+    if len(finalists) != 2:
+        # During the final itself nobody is at 100%; take the top two.
+        finalists = sorted(teams, key=lambda t: -(t.get("p_survive") or 0))[:2]
+    if len(finalists) != 2:
+        return None
+
+    api = SleeperAPI(CHOPPED_LEAGUE_ID)
+    owners, rosters = _owner_map(api)
+    roster_by_owner = {owners.get(r["roster_id"]): r for r in rosters}
+    current_week = get_current_nfl_week()
+    final_week = 15
+    week14_scores = _week_scores(api, 14)
+    final_scores = _week_scores(api, final_week) if final_week <= current_week else {}
+
+    enriched = []
+    for team in finalists:
+        roster = roster_by_owner.get(team["owner"]) or {}
+        settings = roster.get("settings") or {}
+        enriched.append(
+            {
+                "name": team["owner"],
+                "faab_remaining": 150 - (settings.get("waiver_budget_used") or 0),
+                "week14_score": week14_scores.get(roster.get("roster_id")),
+                "score": final_scores.get(roster.get("roster_id")),
+                "p_survive": team.get("p_survive"),
+            }
+        )
+
+    return {
+        "week": final_week,
+        "prizes": CHOPPED_FINAL_PRIZES,
+        "teams": enriched,
+    }
+
+
+def main():
+    data = {
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "dynasty": generate_dynasty_bracket(),
+        "chopped_final": generate_chopped_final(),
+    }
+    os.makedirs(ASTRO_DATA_DIR, exist_ok=True)
+    path = os.path.join(ASTRO_DATA_DIR, "dynasty_bracket.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=2)
+    print(f"  Saved bracket: {path}")
+    return data
+
+
+if __name__ == "__main__":
+    main()

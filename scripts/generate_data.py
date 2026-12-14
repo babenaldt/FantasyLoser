@@ -86,6 +86,44 @@ def ensure_chopped_survival_timeseries_stub():
     print("  • wrote chopped_survival_timeseries.json stub (no snapshots yet)")
 
 
+def ensure_dynasty_bracket_stub():
+    """Guarantee website/public/data/dynasty_bracket.json exists.
+
+    The real file is written by scripts/generate_bracket.py. The playoffs
+    page statically imports it, so a stub keeps fresh builds working before
+    the bracket has been generated in this environment.
+    """
+    import json
+    path = os.path.join(ASTRO_DATA_DIR, "dynasty_bracket.json")
+    if os.path.exists(path):
+        return
+    os.makedirs(ASTRO_DATA_DIR, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(
+            {"generated_at": None, "dynasty": {"rounds": [], "placement": []},
+             "chopped_final": None},
+            handle, indent=2,
+        )
+    print("  • wrote dynasty_bracket.json stub (no bracket data yet)")
+
+
+def generate_bracket():
+    """Generate the dynasty playoff bracket + Chopped final for /playoffs."""
+    print("\n" + "=" * 80)
+    print("GENERATING PLAYOFF BRACKET")
+    print("=" * 80)
+    ensure_dynasty_bracket_stub()
+    try:
+        from generate_bracket import main as generate_bracket_main
+        generate_bracket_main()
+        print("✅ Playoff bracket generated successfully!")
+    except Exception as e:
+        # Keep the previous bracket JSON rather than breaking the deploy.
+        print(f"⚠️ Skipping bracket refresh, keeping previous data: {e}")
+        import traceback
+        traceback.print_exc()
+
+
 def generate_all(current_season_only: bool = False):
     """Generate all statistics.
     
@@ -121,6 +159,7 @@ def generate_all(current_season_only: bool = False):
         generate_weekly_reviews()
         ensure_chopped_survival_odds_stub()
         ensure_chopped_survival_timeseries_stub()
+        generate_bracket()
         
         print("\n" + "=" * 80)
         print("✅ ALL DATA GENERATED SUCCESSFULLY!")
@@ -182,6 +221,7 @@ def generate_gameday():
     generate_user_lineups()
     generate_weekly_reviews()
     generate_playoff_predictions()
+    generate_bracket()
     _validate_gameday_outputs()
     print("GAMEDAY DATA GENERATED SUCCESSFULLY!")
 
@@ -256,6 +296,7 @@ if __name__ == "__main__":
             generate_season_stats_json()
         elif arg == '--playoffs':
             generate_playoff_predictions()
+            generate_bracket()
         elif arg == '--quick':
             generate_all(current_season_only=True)
             generate_playoff_predictions()

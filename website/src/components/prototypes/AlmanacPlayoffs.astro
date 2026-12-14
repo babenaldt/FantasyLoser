@@ -1,0 +1,227 @@
+---
+import bracketData from '../../../public/data/dynasty_bracket.json';
+
+const data = bracketData as any;
+const dynasty = data.dynasty || { rounds: [], placement: [] };
+const rounds = dynasty.rounds || [];
+const placement = dynasty.placement || [];
+const choppedFinal = data.chopped_final || null;
+
+const championship = rounds
+  .flatMap((round: any) => round.matchups || [])
+  .find((matchup: any) => matchup.label === 'Championship');
+const champion = championship?.winner_roster_id
+  ? [championship.team1, championship.team2].find(
+      (team: any) => team.roster_id === championship.winner_roster_id
+    )
+  : null;
+
+const fmtScore = (score: any) =>
+  score === null || score === undefined ? '—' : Number(score).toFixed(2);
+const statusLabel = (matchup: any) =>
+  matchup.status === 'final'
+    ? 'Final'
+    : matchup.status === 'live'
+      ? 'Live'
+      : `Week ${matchup.week}`;
+const isWinner = (matchup: any, team: any) =>
+  matchup.winner_roster_id !== null &&
+  matchup.winner_roster_id !== undefined &&
+  team.roster_id === matchup.winner_roster_id;
+const isLoser = (matchup: any, team: any) =>
+  matchup.winner_roster_id !== null &&
+  matchup.winner_roster_id !== undefined &&
+  team.roster_id !== undefined &&
+  team.roster_id !== matchup.winner_roster_id;
+---
+
+<header class="almanac-title">
+  <div>
+    <h1>Playoffs</h1>
+    <p>{dynasty.league_name || 'GM Chassis Controls Dynasty'} · Weeks {dynasty.playoff_week_start}–{(dynasty.playoff_week_start || 15) + 2}</p>
+  </div>
+  <a href="/season-stats-dynasty">Dynasty Stats</a>
+</header>
+
+{champion && (
+  <div class="champion-banner">
+    <strong>Champion</strong>
+    <span>{champion.name}</span>
+  </div>
+)}
+
+{rounds.length === 0 ? (
+  <div class="status-banner">
+    <strong>Bracket pending</strong>
+    <span>The playoff bracket will appear here once the regular season wraps up.</span>
+  </div>
+) : (
+  <section>
+    <div class="section-heading"><h2>Dynasty Bracket</h2><span>Top two seeds bye to the semifinals</span></div>
+    <div class="bracket-grid">
+      {rounds.map((round: any) => (
+        <div class="bracket-round">
+          <h3>{round.label}<span>Week {round.week}</span></h3>
+          <div class="bracket-round__cards">
+            {round.matchups.map((matchup: any) => (
+              <article class="bracket-card">
+                <header>
+                  <span>{matchup.label}</span>
+                  <span class={`status status--${matchup.status}`}>{statusLabel(matchup)}</span>
+                </header>
+                {[matchup.team1, matchup.team2].map((team: any) => (
+                  <div class:list={['team-row', { winner: isWinner(matchup, team), loser: isLoser(matchup, team), tbd: !!team.tbd }]}>
+                    {team.tbd ? (
+                      <span class="team-name">{team.tbd}</span>
+                    ) : (
+                      <>
+                        <span class="seed">{team.seed ?? '–'}</span>
+                        <span class="team-name">{team.name}<small>{team.wins}-{team.losses}</small></span>
+                        <strong class="score">{fmtScore(team.score)}</strong>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </article>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+
+    {placement.length > 0 && (
+      <div class="placement-grid">
+        {placement.map((matchup: any) => (
+          <article class="bracket-card placement-card">
+            <header>
+              <span>{matchup.label}</span>
+              <span class={`status status--${matchup.status}`}>{statusLabel(matchup)}</span>
+            </header>
+            {[matchup.team1, matchup.team2].map((team: any) => (
+              <div class:list={['team-row', { winner: isWinner(matchup, team), loser: isLoser(matchup, team), tbd: !!team.tbd }]}>
+                {team.tbd ? (
+                  <span class="team-name">{team.tbd}</span>
+                ) : (
+                  <>
+                    <span class="seed">{team.seed ?? '–'}</span>
+                    <span class="team-name">{team.name}<small>{team.wins}-{team.losses}</small></span>
+                    <strong class="score">{fmtScore(team.score)}</strong>
+                  </>
+                )}
+              </div>
+            ))}
+          </article>
+        ))}
+      </div>
+    )}
+  </section>
+)}
+
+{choppedFinal && (
+  <section class="chopped-final">
+    <div class="section-heading"><h2>Chopped Final</h2><span>Week {choppedFinal.week} · 11 starters · winner takes ${choppedFinal.prizes.first}, runner-up ${choppedFinal.prizes.second}</span></div>
+    <div class="chopped-grid">
+      {choppedFinal.teams.map((team: any) => (
+        <article class="bracket-card chopped-card">
+          <header><span>{team.name}</span><span class="status">${team.faab_remaining} FAAB</span></header>
+          <div class="chopped-stats">
+            <div><span>Week 14</span><strong>{fmtScore(team.week14_score)}</strong></div>
+            <div><span>Final</span><strong>{fmtScore(team.score)}</strong></div>
+          </div>
+        </article>
+      ))}
+    </div>
+  </section>
+)}
+
+<style>
+  .almanac-title {
+    display: flex;
+    justify-content: space-between;
+    gap: 18px;
+    align-items: end;
+    border-bottom: 3px solid var(--forest);
+    padding: 14px 0;
+  }
+  .almanac-title h1 { margin: 0; font: 900 clamp(2rem, 5vw, 4rem)/.95 var(--sans); text-transform: uppercase; }
+  .almanac-title p { margin: 5px 0 0; color: var(--muted); }
+  .almanac-title a { border: 1px solid var(--ink); background: var(--white); padding: 8px 11px; font: 900 11px var(--sans); text-transform: uppercase; text-decoration: none; color: var(--ink); }
+  .status-banner { display: grid; gap: 4px; margin: 14px 0; border-left: 5px solid var(--rust); background: var(--white); padding: 12px 14px; }
+  .status-banner strong { font: 900 14px var(--sans); text-transform: uppercase; }
+  .champion-banner {
+    display: flex; gap: 14px; align-items: baseline; margin: 16px 0 0;
+    border: 1px solid var(--ink); background: var(--forest); color: var(--white);
+    padding: 12px 16px;
+  }
+  .champion-banner strong { font: 900 12px var(--sans); text-transform: uppercase; letter-spacing: .08em; color: var(--gold, #d0a23b); }
+  .champion-banner span { font: 900 24px var(--sans); text-transform: uppercase; }
+
+  .bracket-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+    margin-top: 14px;
+  }
+  .bracket-round { display: flex; flex-direction: column; }
+  .bracket-round h3 {
+    display: flex; justify-content: space-between; align-items: baseline;
+    margin: 0 0 10px; padding-bottom: 6px;
+    border-bottom: 2px solid var(--forest);
+    font: 900 15px var(--sans); text-transform: uppercase;
+  }
+  .bracket-round h3 span { color: var(--muted); font: 800 11px var(--sans); }
+  .bracket-round__cards {
+    flex: 1; display: flex; flex-direction: column;
+    justify-content: space-around; gap: 14px;
+  }
+  .bracket-card { border: 1px solid var(--rule); background: var(--white); }
+  .bracket-card header {
+    display: flex; justify-content: space-between; align-items: center;
+    background: var(--paper-deep); padding: 7px 10px;
+    font: 800 11px var(--sans); text-transform: uppercase;
+  }
+  .status { color: var(--muted); }
+  .status--live { color: var(--rust); }
+  .status--final { color: var(--forest); }
+  .team-row {
+    display: grid; grid-template-columns: 26px 1fr auto; gap: 10px;
+    align-items: center; padding: 10px;
+    border-top: 1px solid var(--paper-deep);
+  }
+  .team-row .seed {
+    display: grid; place-items: center; width: 24px; height: 24px;
+    border: 1px solid var(--ink); background: var(--paper-deep);
+    font: 900 12px var(--mono);
+  }
+  .team-name { font: 800 15px var(--sans); }
+  .team-name small { display: block; color: var(--muted); font: 700 11px var(--sans); }
+  .team-row .score { font: 500 16px var(--mono); }
+  .team-row.winner { background: rgba(21, 60, 44, .08); box-shadow: inset 4px 0 0 var(--forest); }
+  .team-row.winner .team-name { font-weight: 900; }
+  .team-row.loser { opacity: .55; }
+  .team-row.tbd { grid-template-columns: 1fr; }
+  .team-row.tbd .team-name { color: var(--muted); font-style: italic; font-weight: 700; }
+
+  .placement-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 18px; margin-top: 18px;
+  }
+  .placement-card { opacity: .92; }
+
+  .chopped-final { margin-top: 30px; }
+  .chopped-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 18px; margin-top: 14px;
+  }
+  .chopped-card header span:first-child { font-size: 14px; }
+  .chopped-stats { display: grid; grid-template-columns: 1fr 1fr; }
+  .chopped-stats div { padding: 10px; border-top: 1px solid var(--paper-deep); }
+  .chopped-stats div + div { border-left: 1px solid var(--paper-deep); }
+  .chopped-stats span { display: block; color: var(--muted); font: 800 11px var(--sans); text-transform: uppercase; }
+  .chopped-stats strong { font: 500 20px var(--mono); }
+
+  @media (max-width: 820px) {
+    .bracket-grid { grid-template-columns: 1fr; }
+    .bracket-round__cards { justify-content: flex-start; }
+  }
+</style>
