@@ -41,6 +41,11 @@ on:
       timezone: 'America/New_York'
     - cron: '17,47 20-23 * * 4'
       timezone: 'America/New_York'
+    # December/January Friday (Christmas) and Saturday playoff slates.
+    - cron: '17,47 12-23 * 12,1 5'
+      timezone: 'America/New_York'
+    - cron: '17,47 16-23 * 12,1 6'
+      timezone: 'America/New_York'
     - cron: '17,47 13-23 * * 0'
       timezone: 'America/New_York'
     - cron: '17,47 20-23 * * 1'
@@ -76,6 +81,24 @@ jobs:
         run: |
           mkdir -p output
           mkdir -p website/public/data
+
+      - name: Restore accumulated timeseries
+        # Win-probability and Chopped survival snapshots accumulate across
+        # deploys; carry the last deployed copies forward so the history
+        # survives the fresh checkout. Tolerant of 404 before the first
+        # snapshot of a season exists.
+        shell: bash
+        run: |
+          base_url="https://fantasyloser.pages.dev/data"
+          for file in dynasty_winprob_timeseries.json chopped_survival_timeseries.json; do
+            if curl --fail --silent --location --retry 3 --retry-delay 2 \
+                "$base_url/$file" --output "website/public/data/$file"; then
+              echo "Restored $file from the last deployment"
+            else
+              echo "No deployed $file yet; starting fresh"
+              rm -f "website/public/data/$file"
+            fi
+          done
 
       - name: Select player lookup cache date
         id: player-cache-date

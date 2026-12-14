@@ -161,6 +161,35 @@ def generate_title_odds():
         traceback.print_exc()
 
 
+def ensure_dynasty_winprob_stub():
+    """Guarantee website/public/data/dynasty_winprob_timeseries.json exists.
+
+    The real file accumulates ticks from scripts/snapshot_winprob.py and is
+    restored from the last deployment in CI. The playoffs page statically
+    imports it, so a stub keeps fresh builds working.
+    """
+    import json
+    path = os.path.join(ASTRO_DATA_DIR, "dynasty_winprob_timeseries.json")
+    if os.path.exists(path):
+        return
+    os.makedirs(ASTRO_DATA_DIR, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump({}, handle, indent=2)
+    print("  • wrote dynasty_winprob_timeseries.json stub (no snapshots yet)")
+
+
+def snapshot_winprob():
+    """Append a playoff win-probability tick (playoff weeks only)."""
+    ensure_dynasty_winprob_stub()
+    try:
+        from snapshot_winprob import main as snapshot_winprob_main
+        snapshot_winprob_main()
+    except Exception as e:
+        print(f"⚠️ Skipping win-prob snapshot: {e}")
+        import traceback
+        traceback.print_exc()
+
+
 def generate_all(current_season_only: bool = False):
     """Generate all statistics.
     
@@ -198,6 +227,7 @@ def generate_all(current_season_only: bool = False):
         ensure_chopped_survival_timeseries_stub()
         generate_bracket()
         generate_title_odds()
+        snapshot_winprob()
         
         print("\n" + "=" * 80)
         print("✅ ALL DATA GENERATED SUCCESSFULLY!")
@@ -261,6 +291,7 @@ def generate_gameday():
     generate_playoff_predictions()
     generate_bracket()
     generate_title_odds()
+    snapshot_winprob()
     _validate_gameday_outputs()
     print("GAMEDAY DATA GENERATED SUCCESSFULLY!")
 
@@ -337,6 +368,7 @@ if __name__ == "__main__":
             generate_playoff_predictions()
             generate_bracket()
             generate_title_odds()
+            snapshot_winprob()
         elif arg == '--quick':
             generate_all(current_season_only=True)
             generate_playoff_predictions()

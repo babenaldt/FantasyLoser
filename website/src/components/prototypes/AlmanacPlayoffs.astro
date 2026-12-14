@@ -1,6 +1,7 @@
 ---
 import bracketData from '../../../public/data/dynasty_bracket.json';
 import titleOddsData from '../../../public/data/dynasty_title_odds.json';
+import winprobData from '../../../public/data/dynasty_winprob_timeseries.json';
 
 const data = bracketData as any;
 const dynasty = data.dynasty || { rounds: [], placement: [] };
@@ -122,47 +123,64 @@ if (showBracket) {
 const oddsData = titleOddsData as any;
 const oddsSeries = (oddsData.series || []) as any[];
 const showOddsChart = oddsSeries.length >= 2;
-const ODDS_W = 880, ODDS_H = 380, ODDS_PL = 46, ODDS_PR = 150, ODDS_PT = 16, ODDS_PB = 36;
 const oddsLastWeek = showOddsChart ? oddsSeries[oddsSeries.length - 1].week : 0;
-const oddsMaxWeek = 17;
-const oddsPeak = showOddsChart
-  ? Math.max(...oddsSeries.flatMap((p: any) => Object.values(p.odds || {}) as number[]))
-  : 0;
-const oddsYMax = Math.max(0.5, Math.ceil(oddsPeak * 10) / 10);
-const oddsX = (week: number) =>
-  ODDS_PL + (week / oddsMaxWeek) * (ODDS_W - ODDS_PL - ODDS_PR);
-const oddsY = (p: number) =>
-  ODDS_PT + (1 - Math.min(p, oddsYMax) / oddsYMax) * (ODDS_H - ODDS_PT - ODDS_PB);
-const ODDS_COLORS = ['#153c2c', '#d0a23b', '#5b7a8c', '#7a4a63', '#6b7c3f', '#2c6a4d', '#8a6d3b', '#7d8590', '#9a7b8f'];
-const oddsTeams = showOddsChart
+const ODDS_COLORS = ['#183f32', '#c49a42', '#2f6450', '#6b4d32', '#586b79', '#824f66', '#6a685d', '#3d5a6c', '#7b6634'];
+const oddsLabels = ['Pre', ...Array.from({ length: 17 }, (_, i) => `W${i + 1}`)];
+const oddsPayload = showOddsChart
   ? (oddsData.teams || []).map((name: string, i: number) => {
-      const vals = oddsSeries.map((p: any) => (p.odds || {})[name] ?? 0);
-      const latest = vals[vals.length - 1];
-      const path = oddsSeries
-        .map((p: any, j: number) => `${j === 0 ? 'M' : 'L'}${oddsX(p.week).toFixed(1)},${oddsY(vals[j]).toFixed(1)}`)
-        .join(' ');
+      const byWeek = new Map(oddsSeries.map((p: any) => [p.week, (p.odds || {})[name] ?? 0]));
+      const latest = byWeek.get(oddsLastWeek) ?? 0;
+      const isSean = name === 'SeanRabenaldt';
+      const eliminated = latest <= 0.001;
       return {
-        name,
-        vals,
-        latest,
-        path,
-        isSean: name === 'SeanRabenaldt',
-        eliminated: latest <= 0.001,
-        color: name === 'SeanRabenaldt' ? '#a14724' : ODDS_COLORS[i % ODDS_COLORS.length],
-        labelY: oddsY(latest),
+        label: name,
+        data: Array.from({ length: 18 }, (_, w) =>
+          byWeek.has(w) ? Math.round(byWeek.get(w) * 1000) / 10 : null
+        ),
+        borderColor: isSean ? '#9b3f28' : eliminated ? '#c9c2ae' : ODDS_COLORS[i % ODDS_COLORS.length],
+        backgroundColor: isSean ? '#9b3f28' : eliminated ? '#c9c2ae' : ODDS_COLORS[i % ODDS_COLORS.length],
+        borderWidth: isSean ? 3.5 : 1.6,
+        borderDash: eliminated && !isSean ? [4, 4] : undefined,
+        pointRadius: isSean ? 3 : 0,
+        pointHoverRadius: 4,
+        tension: 0.2,
+        spanGaps: false,
       };
     })
   : [];
-// De-collide end labels (only teams still alive get one).
-const oddsLabels = oddsTeams
-  .filter((t: any) => t.isSean || t.latest >= 0.01)
-  .sort((a: any, b: any) => a.labelY - b.labelY);
-for (let i = 1; i < oddsLabels.length; i++) {
-  if (oddsLabels[i].labelY - oddsLabels[i - 1].labelY < 15) {
-    oddsLabels[i].labelY = oddsLabels[i - 1].labelY + 15;
-  }
-}
-const oddsGridlines = [0, 0.25, 0.5, 0.75, 1].map((f) => f * oddsYMax);
+
+// In-week win probability snapshots (game-time axis).
+const winprobRaw = winprobData as any;
+const WINPROB_ORDER = ['QF1', 'QF2', 'Chopped Final', 'SF1', 'SF2', '5th Place', 'Championship', '3rd Place'];
+const winprobMatchups = Object.entries(winprobRaw || {})
+  .flatMap(([week, ticks]: [string, any]) => {
+    const labels = [...new Set((ticks || []).flatMap((t: any) => Object.keys(t.matchups || {})))];
+    return labels.map((label) => {
+      const points = (ticks || [])
+        .filter((t: any) => t.matchups?.[label])
+        .map((t: any) => ({
+          x: Math.round(t.matchups[label].game_time_pct * 1000) / 10,
+          y: Math.round(t.matchups[label].win_prob_team1 * 1000) / 10,
+          tick: t.label,
+          score1: t.matchups[label].score1,
+          score2: t.matchups[label].score2,
+        }));
+      const lastTick = [...(ticks || [])].reverse().find((t: any) => t.matchups?.[label]);
+      return {
+        key: `${week}-${label}`,
+        week: Number(week),
+        label,
+        team1: lastTick?.matchups[label].team1,
+        team2: lastTick?.matchups[label].team2,
+        points,
+      };
+    });
+  })
+  .sort((a, b) => a.week - b.week || WINPROB_ORDER.indexOf(a.label) - WINPROB_ORDER.indexOf(b.label));
+const showWinprob = winprobMatchups.length > 0;
+const defaultWinprobKey =
+  winprobMatchups.find((m) => m.team1 === 'SeanRabenaldt' || m.team2 === 'SeanRabenaldt')?.key ||
+  winprobMatchups[winprobMatchups.length - 1]?.key;
 ---
 
 <header class="almanac-title">
@@ -200,7 +218,7 @@ const oddsGridlines = [0, 0.25, 0.5, 0.75, 1].map((f) => f * oddsYMax);
           if (slot.kind === 'bye') {
             const team = slot.team;
             return (
-              <g>
+              <g class="br-clickable" data-winprob-key={`${slot.sf.week}-${slot.sf.label}`}>
                 <rect x={slot.x} y={y} width={CARD_W} height={CARD_H} class="br-card br-bye" />
                 <rect x={slot.x} y={y} width={CARD_W} height="27" class="br-bye-head" />
                 <text x={slot.x + 12} y={y + 18} class="br-head-text">BYE</text>
@@ -215,7 +233,7 @@ const oddsGridlines = [0, 0.25, 0.5, 0.75, 1].map((f) => f * oddsYMax);
           }
           const matchup = slot.matchup;
           return (
-            <g>
+            <g class="br-clickable" data-winprob-key={`${matchup.week}-${matchup.label}`}>
               <rect x={slot.x} y={y} width={CARD_W} height={CARD_H} class="br-card" />
               <rect x={slot.x} y={y} width={CARD_W} height="27" class="br-head" />
               <text x={slot.x + 12} y={y + 18} class="br-head-text">{matchup.label}</text>
@@ -244,7 +262,7 @@ const oddsGridlines = [0, 0.25, 0.5, 0.75, 1].map((f) => f * oddsYMax);
           const matchup = card.matchup;
           const y = card.cy - CARD_H / 2;
           return (
-            <g>
+            <g class="br-clickable" data-winprob-key={`${matchup.week}-${matchup.label}`}>
               <rect x={card.x} y={y} width={CARD_W} height={CARD_H} class="br-card" />
               <rect x={card.x} y={y} width={CARD_W} height="27" class="br-head" />
               <text x={card.x + 12} y={y + 18} class="br-head-text">{matchup.label}</text>
@@ -318,50 +336,29 @@ const oddsGridlines = [0, 0.25, 0.5, 0.75, 1].map((f) => f * oddsYMax);
   </section>
 )}
 
+{showWinprob && (
+  <section class="winprob-chart" id="winprob">
+    <div class="section-heading"><h2>Win Probability</h2><span>Game-time axis</span></div>
+    <div class="winprob-tabs" role="tablist">
+      {winprobMatchups.map((m) => (
+        <button
+          type="button"
+          role="tab"
+          class:list={['winprob-tab', { active: m.key === defaultWinprobKey }]}
+          data-winprob-key={m.key}
+        >
+          {m.label}<small>{m.team1} vs {m.team2}</small>
+        </button>
+      ))}
+    </div>
+    <div class="chart-frame"><canvas id="winprobChart"></canvas></div>
+  </section>
+)}
+
 {showOddsChart && (
   <section class="odds-chart">
-    <div class="section-heading"><h2>Championship Odds</h2><span>Through Week {oddsLastWeek} · {(oddsData.n_sims || 0).toLocaleString()} sims per week</span></div>
-    <div class="odds-wrap">
-      <svg viewBox={`0 0 ${ODDS_W} ${ODDS_H}`} role="img" aria-label="Championship odds by week">
-        <rect x={oddsX(15)} y={ODDS_PT} width={oddsX(17) - oddsX(15)} height={ODDS_H - ODDS_PT - ODDS_PB} class="odds-playoff-zone" />
-        <text x={(oddsX(15) + oddsX(17)) / 2} y={ODDS_PT + 14} text-anchor="middle" class="odds-axis">PLAYOFFS</text>
-        {oddsGridlines.map((g) => (
-          <g>
-            <line x1={ODDS_PL} x2={ODDS_W - ODDS_PR} y1={oddsY(g)} y2={oddsY(g)} class="odds-grid" />
-            <text x={ODDS_PL - 8} y={oddsY(g) + 4} text-anchor="end" class="odds-axis">{Math.round(g * 100)}%</text>
-          </g>
-        ))}
-        {[0, 2, 4, 6, 8, 10, 12, 14, 15, 16, 17].map((w) => (
-          <text x={oddsX(w)} y={ODDS_H - 12} text-anchor="middle" class="odds-axis">{w === 0 ? 'Pre' : `W${w}`}</text>
-        ))}
-        {oddsTeams.filter((t: any) => !t.isSean).map((t: any) => (
-          <path d={t.path} fill="none" stroke={t.eliminated ? '#c9c2ae' : t.color}
-            stroke-width={t.eliminated ? 1 : 1.6} stroke-dasharray={t.eliminated ? '3 3' : undefined}
-            opacity={t.eliminated ? 0.7 : 0.85}>
-            <title>{`${t.name}: ${(t.latest * 100).toFixed(1)}%`}</title>
-          </path>
-        ))}
-        {oddsTeams.filter((t: any) => t.isSean).map((t: any) => (
-          <g>
-            <path d={t.path} fill="none" stroke={t.color} stroke-width="3" />
-            {oddsSeries.map((p: any, j: number) => (
-              <circle cx={oddsX(p.week)} cy={oddsY(t.vals[j])} r="3.5" class="odds-dot">
-                <title>{`Week ${p.week}: ${(t.vals[j] * 100).toFixed(1)}%`}</title>
-              </circle>
-            ))}
-          </g>
-        ))}
-        {oddsLabels.map((t: any) => (
-          <text x={oddsX(oddsLastWeek) + 10} y={t.labelY + 4} class="odds-label" fill={t.color}>
-            {t.name} {(t.latest * 100).toFixed(1)}%
-          </text>
-        ))}
-      </svg>
-    </div>
-    <p class="section-copy">
-      Retro-simulated: at each week, the rest of the season replayed from that week's standings and scoring form.
-      Sean in <span class="odds-key">rust</span>; dashed lines are eliminated. New point each Tuesday after MNF.
-    </p>
+    <div class="section-heading"><h2>Championship Odds</h2><span>Through Week {oddsLastWeek}</span></div>
+    <div class="chart-frame"><canvas id="oddsChart"></canvas></div>
   </section>
 )}
 
@@ -381,6 +378,110 @@ const oddsGridlines = [0, 0.25, 0.5, 0.75, 1].map((f) => f * oddsYMax);
     </div>
   </section>
 )}
+
+<script is:inline src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
+<script define:vars={{ oddsLabels, oddsPayload, winprobMatchups, defaultWinprobKey }}>
+  const pctTick = (value) => `${value}%`;
+
+  const oddsCanvas = document.getElementById('oddsChart');
+  if (oddsCanvas && window.Chart && oddsPayload.length) {
+    new window.Chart(oddsCanvas, {
+      type: 'line',
+      data: { labels: oddsLabels, datasets: oddsPayload },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'nearest', intersect: false },
+        scales: {
+          y: { min: 0, ticks: { callback: pctTick } },
+          x: { ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } },
+        },
+        plugins: {
+          legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+          tooltip: {
+            callbacks: {
+              label: (item) => `${item.dataset.label}: ${item.parsed.y.toFixed(1)}%`,
+            },
+          },
+        },
+      },
+    });
+  }
+
+  const winprobCanvas = document.getElementById('winprobChart');
+  let winprobChart = null;
+  const winprobDataset = (matchup) => [
+    {
+      label: `${matchup.team1} win probability`,
+      data: matchup.points,
+      borderColor: '#9b3f28',
+      backgroundColor: '#9b3f28',
+      borderWidth: 2.5,
+      stepped: true,
+      pointRadius: 3,
+      pointHoverRadius: 5,
+    },
+    {
+      label: '50%',
+      data: [{ x: 0, y: 50 }, { x: 100, y: 50 }],
+      borderColor: '#998f78',
+      borderWidth: 1,
+      borderDash: [5, 5],
+      pointRadius: 0,
+    },
+  ];
+  const selectWinprob = (key, scroll) => {
+    const matchup = winprobMatchups.find((m) => m.key === key);
+    if (!matchup || !winprobCanvas || !window.Chart) return false;
+    document.querySelectorAll('.winprob-tab').forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.winprobKey === key);
+    });
+    if (winprobChart) {
+      winprobChart.data.datasets = winprobDataset(matchup);
+      winprobChart.update();
+    } else {
+      winprobChart = new window.Chart(winprobCanvas, {
+        type: 'line',
+        data: { datasets: winprobDataset(matchup) },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'nearest', intersect: false },
+          scales: {
+            x: {
+              type: 'linear', min: 0, max: 100,
+              title: { display: true, text: 'Game time' },
+              ticks: { callback: pctTick, stepSize: 25 },
+            },
+            y: { min: 0, max: 100, ticks: { callback: pctTick, stepSize: 25 } },
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              filter: (item) => item.datasetIndex === 0,
+              callbacks: {
+                title: (items) => items[0].raw.tick || '',
+                label: (item) =>
+                  `${matchup.team1} ${item.parsed.y.toFixed(1)}% · ${item.raw.score1}–${item.raw.score2} · ${item.parsed.x.toFixed(0)}% game time`,
+              },
+            },
+          },
+        },
+      });
+    }
+    if (scroll) {
+      document.getElementById('winprob')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    return true;
+  };
+  if (winprobCanvas && defaultWinprobKey) selectWinprob(defaultWinprobKey, false);
+  document.querySelectorAll('.winprob-tab').forEach((tab) => {
+    tab.addEventListener('click', () => selectWinprob(tab.dataset.winprobKey, false));
+  });
+  document.querySelectorAll('.br-clickable').forEach((card) => {
+    card.addEventListener('click', () => selectWinprob(card.dataset.winprobKey, true));
+  });
+</script>
 
 <style>
   .almanac-title {
@@ -457,16 +558,21 @@ const oddsGridlines = [0, 0.25, 0.5, 0.75, 1].map((f) => f * oddsYMax);
   }
   .placement-card { opacity: .92; }
 
-  .odds-chart { margin-top: 30px; }
-  .odds-wrap { border: 1px solid var(--rule); background: var(--white); padding: 12px; margin-top: 14px; }
-  .odds-wrap svg { width: 100%; height: auto; display: block; }
-  .odds-grid { stroke: var(--paper-deep); stroke-width: 1; }
-  .odds-playoff-zone { fill: rgba(208, 162, 59, .12); }
-  .odds-axis { fill: var(--muted); font: 700 11px var(--sans); }
-  .odds-label { font: 800 12px var(--sans); }
-  .odds-dot { fill: var(--rust); stroke: var(--white); stroke-width: 1; }
-  .odds-key { color: var(--rust); font-weight: 800; }
-  .section-copy { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+  .chart-frame { height: 480px; border: 1px solid var(--rule); background: var(--white); padding: 12px; margin-top: 14px; }
+  .odds-chart, .winprob-chart { margin-top: 30px; }
+  .winprob-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .winprob-tab {
+    border: 1px solid var(--ink); background: var(--white); color: var(--ink);
+    padding: 8px 12px; font: 900 12px var(--sans); text-transform: uppercase;
+    cursor: pointer; text-align: left;
+  }
+  .winprob-tab small { display: block; font: 700 11px var(--sans); text-transform: none; color: var(--muted); margin-top: 2px; }
+  .winprob-tab.active { background: var(--forest); color: var(--white); }
+  .winprob-tab.active small { color: var(--paper-deep); }
+  .br-clickable { cursor: pointer; }
+  @media (max-width: 760px) {
+    .chart-frame { height: 320px; }
+  }
 
   .chopped-final { margin-top: 30px; }
   .chopped-grid {
