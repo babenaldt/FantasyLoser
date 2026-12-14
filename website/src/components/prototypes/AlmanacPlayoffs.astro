@@ -1,5 +1,6 @@
 ---
 import bracketData from '../../../public/data/dynasty_bracket.json';
+import titleOddsData from '../../../public/data/dynasty_title_odds.json';
 
 const data = bracketData as any;
 const dynasty = data.dynasty || { rounds: [], placement: [] };
@@ -7,9 +8,11 @@ const rounds = dynasty.rounds || [];
 const placement = dynasty.placement || [];
 const choppedFinal = data.chopped_final || null;
 
-const championship = rounds
-  .flatMap((round: any) => round.matchups || [])
-  .find((matchup: any) => matchup.label === 'Championship');
+const allMatchups = [
+  ...rounds.flatMap((round: any) => round.matchups || []),
+  ...placement,
+];
+const championship = allMatchups.find((m: any) => m.label === 'Championship');
 const champion = championship?.winner_roster_id
   ? [championship.team1, championship.team2].find(
       (team: any) => team.roster_id === championship.winner_roster_id
@@ -33,6 +36,133 @@ const isLoser = (matchup: any, team: any) =>
   matchup.winner_roster_id !== undefined &&
   team.roster_id !== undefined &&
   team.roster_id !== matchup.winner_roster_id;
+
+// Resolve "Winner QF1" into the actual teams who can fill the slot.
+const matchupByLabel = new Map(allMatchups.map((m: any) => [m.label, m]));
+const teamShort = (team: any): string =>
+  team.tbd ? resolveTbdShort(team.tbd) : `#${team.seed ?? '–'} ${team.name}`;
+function resolveTbdShort(tbd: string): string {
+  const match = /^(Winner|Loser) (\S+)$/.exec(tbd || '');
+  if (!match) return tbd;
+  const feeder = matchupByLabel.get(match[2]);
+  if (!feeder) return tbd;
+  const pair = [feeder.team1, feeder.team2]
+    .map((t: any) => (t.tbd ? resolveTbdShort(t.tbd) : `#${t.seed ?? '–'}`))
+    .join('/');
+  return pair;
+}
+function resolveTbd(tbd: string): string {
+  const match = /^(Winner|Loser) (\S+)$/.exec(tbd || '');
+  if (!match) return tbd;
+  const feeder = matchupByLabel.get(match[2]);
+  if (!feeder) return tbd;
+  return `${match[1]} of ${teamShort(feeder.team1)} vs ${teamShort(feeder.team2)}`;
+}
+
+// Visual bracket geometry: 6 teams, top two seeds bye into the semifinals.
+// Quarterfinal column holds [bye, QF, bye, QF] so every connector is short.
+const qfRound = rounds[0];
+const sfRound = rounds[1];
+const finalRound = rounds[2];
+const showBracket =
+  qfRound?.matchups?.length === 2 &&
+  sfRound?.matchups?.length === 2 &&
+  finalRound?.matchups?.length === 1;
+
+const BR_W = 1280, BR_H = 648;
+const CARD_W = 282, CARD_H = 106;
+const COL_X = [0, 402, 804];
+const CHAMP_X = 1136, CHAMP_W = 144;
+const SLOT_Y = [118, 272, 426, 580]; // quarterfinal column centers
+const SF_Y = [195, 503];
+const FINAL_Y = 349;
+
+let bracketSlots: any[] = [];
+let sfCards: any[] = [];
+let finalCard: any = null;
+let connectors: any[] = [];
+if (showBracket) {
+  const feederFor = (sf: any) => {
+    const tbd = [sf.team1, sf.team2].find((t: any) => t.tbd);
+    const label = /^(?:Winner|Loser) (\S+)$/.exec(tbd?.tbd || '')?.[1];
+    return qfRound.matchups.find((m: any) => m.label === label);
+  };
+  const byeTeamFor = (sf: any) => [sf.team1, sf.team2].find((t: any) => !t.tbd);
+
+  bracketSlots = sfRound.matchups.flatMap((sf: any, i: number) => [
+    { kind: 'bye', team: byeTeamFor(sf), sf, x: COL_X[0], cy: SLOT_Y[i * 2] },
+    { kind: 'matchup', matchup: feederFor(sf), sf, x: COL_X[0], cy: SLOT_Y[i * 2 + 1] },
+  ]);
+  sfCards = sfRound.matchups.map((sf: any, i: number) => ({
+    matchup: sf, x: COL_X[1], cy: SF_Y[i],
+  }));
+  finalCard = { matchup: finalRound.matchups[0], x: COL_X[2], cy: FINAL_Y };
+
+  const elbow = (x1: number, y1: number, x2: number, y2: number) => {
+    const midX = (x1 + x2) / 2;
+    return `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`;
+  };
+  connectors = [
+    ...bracketSlots.map((slot: any, i: number) => ({
+      d: elbow(slot.x + CARD_W, slot.cy, COL_X[1], SF_Y[Math.floor(i / 2)]),
+      decided: slot.kind === 'bye' || slot.matchup?.status === 'final',
+    })),
+    ...sfCards.map((card: any) => ({
+      d: elbow(card.x + CARD_W, card.cy, COL_X[2], FINAL_Y),
+      decided: card.matchup.status === 'final',
+    })),
+    {
+      d: elbow(COL_X[2] + CARD_W, FINAL_Y, CHAMP_X, FINAL_Y),
+      decided: !!champion,
+    },
+  ];
+}
+
+// Championship odds across the season (retro-simulated per week).
+const oddsData = titleOddsData as any;
+const oddsSeries = (oddsData.series || []) as any[];
+const showOddsChart = oddsSeries.length >= 2;
+const ODDS_W = 880, ODDS_H = 380, ODDS_PL = 46, ODDS_PR = 150, ODDS_PT = 16, ODDS_PB = 36;
+const oddsLastWeek = showOddsChart ? oddsSeries[oddsSeries.length - 1].week : 0;
+const oddsMaxWeek = 17;
+const oddsPeak = showOddsChart
+  ? Math.max(...oddsSeries.flatMap((p: any) => Object.values(p.odds || {}) as number[]))
+  : 0;
+const oddsYMax = Math.max(0.5, Math.ceil(oddsPeak * 10) / 10);
+const oddsX = (week: number) =>
+  ODDS_PL + (week / oddsMaxWeek) * (ODDS_W - ODDS_PL - ODDS_PR);
+const oddsY = (p: number) =>
+  ODDS_PT + (1 - Math.min(p, oddsYMax) / oddsYMax) * (ODDS_H - ODDS_PT - ODDS_PB);
+const ODDS_COLORS = ['#153c2c', '#d0a23b', '#5b7a8c', '#7a4a63', '#6b7c3f', '#2c6a4d', '#8a6d3b', '#7d8590', '#9a7b8f'];
+const oddsTeams = showOddsChart
+  ? (oddsData.teams || []).map((name: string, i: number) => {
+      const vals = oddsSeries.map((p: any) => (p.odds || {})[name] ?? 0);
+      const latest = vals[vals.length - 1];
+      const path = oddsSeries
+        .map((p: any, j: number) => `${j === 0 ? 'M' : 'L'}${oddsX(p.week).toFixed(1)},${oddsY(vals[j]).toFixed(1)}`)
+        .join(' ');
+      return {
+        name,
+        vals,
+        latest,
+        path,
+        isSean: name === 'SeanRabenaldt',
+        eliminated: latest <= 0.001,
+        color: name === 'SeanRabenaldt' ? '#a14724' : ODDS_COLORS[i % ODDS_COLORS.length],
+        labelY: oddsY(latest),
+      };
+    })
+  : [];
+// De-collide end labels (only teams still alive get one).
+const oddsLabels = oddsTeams
+  .filter((t: any) => t.isSean || t.latest >= 0.01)
+  .sort((a: any, b: any) => a.labelY - b.labelY);
+for (let i = 1; i < oddsLabels.length; i++) {
+  if (oddsLabels[i].labelY - oddsLabels[i - 1].labelY < 15) {
+    oddsLabels[i].labelY = oddsLabels[i - 1].labelY + 15;
+  }
+}
+const oddsGridlines = [0, 0.25, 0.5, 0.75, 1].map((f) => f * oddsYMax);
 ---
 
 <header class="almanac-title">
@@ -43,14 +173,7 @@ const isLoser = (matchup: any, team: any) =>
   <a href="/season-stats-dynasty">Dynasty Stats</a>
 </header>
 
-{champion && (
-  <div class="champion-banner">
-    <strong>Champion</strong>
-    <span>{champion.name}</span>
-  </div>
-)}
-
-{rounds.length === 0 ? (
+{!showBracket ? (
   <div class="status-banner">
     <strong>Bracket pending</strong>
     <span>The playoff bracket will appear here once the regular season wraps up.</span>
@@ -58,35 +181,113 @@ const isLoser = (matchup: any, team: any) =>
 ) : (
   <section>
     <div class="section-heading"><h2>Dynasty Bracket</h2><span>Top two seeds bye to the semifinals</span></div>
-    <div class="bracket-grid">
-      {rounds.map((round: any) => (
-        <div class="bracket-round">
-          <h3>{round.label}<span>Week {round.week}</span></h3>
-          <div class="bracket-round__cards">
-            {round.matchups.map((matchup: any) => (
-              <article class="bracket-card">
-                <header>
-                  <span>{matchup.label}</span>
-                  <span class={`status status--${matchup.status}`}>{statusLabel(matchup)}</span>
-                </header>
-                {[matchup.team1, matchup.team2].map((team: any) => (
-                  <div class:list={['team-row', { winner: isWinner(matchup, team), loser: isLoser(matchup, team), tbd: !!team.tbd }]}>
+    <div class="bracket-wrap">
+      <svg viewBox={`0 0 ${BR_W} ${BR_H}`} role="img" aria-label="Dynasty playoff bracket">
+        {[
+          { x: COL_X[0], label: `Quarterfinals · Week ${qfRound.week}` },
+          { x: COL_X[1], label: `Semifinals · Week ${sfRound.week}` },
+          { x: COL_X[2], label: `Championship · Week ${finalRound.week}` },
+        ].map((col) => (
+          <text x={col.x} y="30" class="br-colhead">{col.label}</text>
+        ))}
+
+        {connectors.map((c: any) => (
+          <path d={c.d} class:list={['br-connector', { decided: c.decided }]} fill="none" />
+        ))}
+
+        {bracketSlots.map((slot: any) => {
+          const y = slot.cy - CARD_H / 2;
+          if (slot.kind === 'bye') {
+            const team = slot.team;
+            return (
+              <g>
+                <rect x={slot.x} y={y} width={CARD_W} height={CARD_H} class="br-card br-bye" />
+                <rect x={slot.x} y={y} width={CARD_W} height="27" class="br-bye-head" />
+                <text x={slot.x + 12} y={y + 18} class="br-head-text">BYE</text>
+                <text x={slot.x + CARD_W - 12} y={y + 18} text-anchor="end" class="br-head-text">Week {qfRound.week} off</text>
+                <rect x={slot.x + 12} y={y + 44} width="26" height="26" class="br-seed" />
+                <text x={slot.x + 25} y={y + 62} text-anchor="middle" class="br-seed-text">{team.seed ?? '–'}</text>
+                <text x={slot.x + 50} y={y + 58} class="br-name">{team.name}</text>
+                <text x={slot.x + 50} y={y + 76} class="br-sub">{team.wins}-{team.losses} · {team.points_for?.toFixed(1)} pts</text>
+                <text x={slot.x + 12} y={y + CARD_H - 10} class="br-sub">Advances to {slot.sf.label}</text>
+              </g>
+            );
+          }
+          const matchup = slot.matchup;
+          return (
+            <g>
+              <rect x={slot.x} y={y} width={CARD_W} height={CARD_H} class="br-card" />
+              <rect x={slot.x} y={y} width={CARD_W} height="27" class="br-head" />
+              <text x={slot.x + 12} y={y + 18} class="br-head-text">{matchup.label}</text>
+              <text x={slot.x + CARD_W - 12} y={y + 18} text-anchor="end" class={`br-head-text br-status-${matchup.status}`}>{statusLabel(matchup)}</text>
+              {[matchup.team1, matchup.team2].map((team: any, row: number) => {
+                const ry = y + 27 + row * 39.5;
+                return (
+                  <g class:list={[{ 'br-loser': isLoser(matchup, team) }]}>
+                    {isWinner(matchup, team) && (
+                      <rect x={slot.x + 1} y={ry + 1} width={CARD_W - 2} height="38" class="br-winner-row" />
+                    )}
+                    {row === 1 && <line x1={slot.x} x2={slot.x + CARD_W} y1={ry} y2={ry} class="br-row-rule" />}
+                    <rect x={slot.x + 12} y={ry + 7} width="26" height="26" class="br-seed" />
+                    <text x={slot.x + 25} y={ry + 25} text-anchor="middle" class="br-seed-text">{team.seed ?? '–'}</text>
+                    <text x={slot.x + 50} y={ry + 21} class="br-name">{team.name}</text>
+                    <text x={slot.x + 50} y={ry + 36} class="br-sub">{team.wins}-{team.losses}</text>
+                    <text x={slot.x + CARD_W - 12} y={ry + 27} text-anchor="end" class="br-score">{fmtScore(team.score)}</text>
+                  </g>
+                );
+              })}
+            </g>
+          );
+        })}
+
+        {[...sfCards, finalCard].map((card: any) => {
+          const matchup = card.matchup;
+          const y = card.cy - CARD_H / 2;
+          return (
+            <g>
+              <rect x={card.x} y={y} width={CARD_W} height={CARD_H} class="br-card" />
+              <rect x={card.x} y={y} width={CARD_W} height="27" class="br-head" />
+              <text x={card.x + 12} y={y + 18} class="br-head-text">{matchup.label}</text>
+              <text x={card.x + CARD_W - 12} y={y + 18} text-anchor="end" class={`br-head-text br-status-${matchup.status}`}>{statusLabel(matchup)}</text>
+              {[matchup.team1, matchup.team2].map((team: any, row: number) => {
+                const ry = y + 27 + row * 39.5;
+                return (
+                  <g class:list={[{ 'br-loser': isLoser(matchup, team) }]}>
+                    {isWinner(matchup, team) && (
+                      <rect x={card.x + 1} y={ry + 1} width={CARD_W - 2} height="38" class="br-winner-row" />
+                    )}
+                    {row === 1 && <line x1={card.x} x2={card.x + CARD_W} y1={ry} y2={ry} class="br-row-rule" />}
                     {team.tbd ? (
-                      <span class="team-name">{team.tbd}</span>
+                      <text x={card.x + 12} y={ry + 25} class="br-tbd">{resolveTbd(team.tbd)}</text>
                     ) : (
                       <>
-                        <span class="seed">{team.seed ?? '–'}</span>
-                        <span class="team-name">{team.name}<small>{team.wins}-{team.losses}</small></span>
-                        <strong class="score">{fmtScore(team.score)}</strong>
+                        <rect x={card.x + 12} y={ry + 7} width="26" height="26" class="br-seed" />
+                        <text x={card.x + 25} y={ry + 25} text-anchor="middle" class="br-seed-text">{team.seed ?? '–'}</text>
+                        <text x={card.x + 50} y={ry + 21} class="br-name">{team.name}</text>
+                        <text x={card.x + 50} y={ry + 36} class="br-sub">{team.wins}-{team.losses}</text>
+                        <text x={card.x + CARD_W - 12} y={ry + 27} text-anchor="end" class="br-score">{fmtScore(team.score)}</text>
                       </>
                     )}
-                  </div>
-                ))}
-              </article>
-            ))}
-          </div>
-        </div>
-      ))}
+                  </g>
+                );
+              })}
+            </g>
+          );
+        })}
+
+        <g>
+          <rect x={CHAMP_X} y={FINAL_Y - 53} width={CHAMP_W} height={CARD_H} class:list={['br-champ', { crowned: !!champion }]} />
+          <text x={CHAMP_X + CHAMP_W / 2} y={FINAL_Y - 18} text-anchor="middle" class="br-champ-label">CHAMPION</text>
+          <text x={CHAMP_X + CHAMP_W / 2} y={FINAL_Y + 14} text-anchor="middle" class="br-champ-name">
+            {champion ? champion.name : '—'}
+          </text>
+          {champion && (
+            <text x={CHAMP_X + CHAMP_W / 2} y={FINAL_Y + 36} text-anchor="middle" class="br-champ-sub">
+              #{champion.seed} seed · {champion.wins}-{champion.losses}
+            </text>
+          )}
+        </g>
+      </svg>
     </div>
 
     {placement.length > 0 && (
@@ -100,7 +301,7 @@ const isLoser = (matchup: any, team: any) =>
             {[matchup.team1, matchup.team2].map((team: any) => (
               <div class:list={['team-row', { winner: isWinner(matchup, team), loser: isLoser(matchup, team), tbd: !!team.tbd }]}>
                 {team.tbd ? (
-                  <span class="team-name">{team.tbd}</span>
+                  <span class="team-name">{resolveTbd(team.tbd)}</span>
                 ) : (
                   <>
                     <span class="seed">{team.seed ?? '–'}</span>
@@ -114,6 +315,53 @@ const isLoser = (matchup: any, team: any) =>
         ))}
       </div>
     )}
+  </section>
+)}
+
+{showOddsChart && (
+  <section class="odds-chart">
+    <div class="section-heading"><h2>Championship Odds</h2><span>Through Week {oddsLastWeek} · {(oddsData.n_sims || 0).toLocaleString()} sims per week</span></div>
+    <div class="odds-wrap">
+      <svg viewBox={`0 0 ${ODDS_W} ${ODDS_H}`} role="img" aria-label="Championship odds by week">
+        <rect x={oddsX(15)} y={ODDS_PT} width={oddsX(17) - oddsX(15)} height={ODDS_H - ODDS_PT - ODDS_PB} class="odds-playoff-zone" />
+        <text x={(oddsX(15) + oddsX(17)) / 2} y={ODDS_PT + 14} text-anchor="middle" class="odds-axis">PLAYOFFS</text>
+        {oddsGridlines.map((g) => (
+          <g>
+            <line x1={ODDS_PL} x2={ODDS_W - ODDS_PR} y1={oddsY(g)} y2={oddsY(g)} class="odds-grid" />
+            <text x={ODDS_PL - 8} y={oddsY(g) + 4} text-anchor="end" class="odds-axis">{Math.round(g * 100)}%</text>
+          </g>
+        ))}
+        {[0, 2, 4, 6, 8, 10, 12, 14, 15, 16, 17].map((w) => (
+          <text x={oddsX(w)} y={ODDS_H - 12} text-anchor="middle" class="odds-axis">{w === 0 ? 'Pre' : `W${w}`}</text>
+        ))}
+        {oddsTeams.filter((t: any) => !t.isSean).map((t: any) => (
+          <path d={t.path} fill="none" stroke={t.eliminated ? '#c9c2ae' : t.color}
+            stroke-width={t.eliminated ? 1 : 1.6} stroke-dasharray={t.eliminated ? '3 3' : undefined}
+            opacity={t.eliminated ? 0.7 : 0.85}>
+            <title>{`${t.name}: ${(t.latest * 100).toFixed(1)}%`}</title>
+          </path>
+        ))}
+        {oddsTeams.filter((t: any) => t.isSean).map((t: any) => (
+          <g>
+            <path d={t.path} fill="none" stroke={t.color} stroke-width="3" />
+            {oddsSeries.map((p: any, j: number) => (
+              <circle cx={oddsX(p.week)} cy={oddsY(t.vals[j])} r="3.5" class="odds-dot">
+                <title>{`Week ${p.week}: ${(t.vals[j] * 100).toFixed(1)}%`}</title>
+              </circle>
+            ))}
+          </g>
+        ))}
+        {oddsLabels.map((t: any) => (
+          <text x={oddsX(oddsLastWeek) + 10} y={t.labelY + 4} class="odds-label" fill={t.color}>
+            {t.name} {(t.latest * 100).toFixed(1)}%
+          </text>
+        ))}
+      </svg>
+    </div>
+    <p class="section-copy">
+      Retro-simulated: at each week, the rest of the season replayed from that week's standings and scoring form.
+      Sean in <span class="odds-key">rust</span>; dashed lines are eliminated. New point each Tuesday after MNF.
+    </p>
   </section>
 )}
 
@@ -148,32 +396,36 @@ const isLoser = (matchup: any, team: any) =>
   .almanac-title a { border: 1px solid var(--ink); background: var(--white); padding: 8px 11px; font: 900 11px var(--sans); text-transform: uppercase; text-decoration: none; color: var(--ink); }
   .status-banner { display: grid; gap: 4px; margin: 14px 0; border-left: 5px solid var(--rust); background: var(--white); padding: 12px 14px; }
   .status-banner strong { font: 900 14px var(--sans); text-transform: uppercase; }
-  .champion-banner {
-    display: flex; gap: 14px; align-items: baseline; margin: 16px 0 0;
-    border: 1px solid var(--ink); background: var(--forest); color: var(--white);
-    padding: 12px 16px;
-  }
-  .champion-banner strong { font: 900 12px var(--sans); text-transform: uppercase; letter-spacing: .08em; color: var(--gold, #d0a23b); }
-  .champion-banner span { font: 900 24px var(--sans); text-transform: uppercase; }
 
-  .bracket-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 18px;
-    margin-top: 14px;
-  }
-  .bracket-round { display: flex; flex-direction: column; }
-  .bracket-round h3 {
-    display: flex; justify-content: space-between; align-items: baseline;
-    margin: 0 0 10px; padding-bottom: 6px;
-    border-bottom: 2px solid var(--forest);
-    font: 900 15px var(--sans); text-transform: uppercase;
-  }
-  .bracket-round h3 span { color: var(--muted); font: 800 11px var(--sans); }
-  .bracket-round__cards {
-    flex: 1; display: flex; flex-direction: column;
-    justify-content: space-around; gap: 14px;
-  }
+  /* Visual bracket */
+  .bracket-wrap { margin-top: 14px; overflow-x: auto; }
+  .bracket-wrap svg { width: 100%; min-width: 860px; height: auto; display: block; }
+  .br-colhead { fill: var(--ink); font: 900 15px var(--sans); text-transform: uppercase; }
+  .br-card { fill: var(--white); stroke: var(--rule); stroke-width: 1.5; }
+  .br-head { fill: var(--paper-deep); }
+  .br-bye { stroke: var(--gold, #d0a23b); stroke-width: 2; }
+  .br-bye-head { fill: var(--gold, #d0a23b); }
+  .br-head-text { fill: var(--ink); font: 800 12px var(--sans); text-transform: uppercase; }
+  .br-status-live { fill: var(--rust); }
+  .br-status-final { fill: var(--forest); }
+  .br-seed { fill: var(--paper-deep); stroke: var(--ink); stroke-width: 1; }
+  .br-seed-text { fill: var(--ink); font: 900 13px var(--mono); }
+  .br-name { fill: var(--ink); font: 800 16px var(--sans); }
+  .br-sub { fill: var(--muted); font: 700 11.5px var(--sans); }
+  .br-score { fill: var(--ink); font: 500 16px var(--mono); }
+  .br-tbd { fill: var(--muted); font: italic 700 13.5px var(--sans); }
+  .br-row-rule { stroke: var(--paper-deep); stroke-width: 1; }
+  .br-winner-row { fill: rgba(21, 60, 44, .1); }
+  .br-loser { opacity: .45; }
+  .br-connector { stroke: var(--rule); stroke-width: 2; }
+  .br-connector.decided { stroke: var(--forest); stroke-width: 2.5; }
+  .br-champ { fill: var(--paper-deep); stroke: var(--rule); stroke-width: 1.5; }
+  .br-champ.crowned { fill: var(--forest); stroke: var(--ink); }
+  .br-champ-label { fill: var(--muted); font: 900 12px var(--sans); letter-spacing: .1em; }
+  .br-champ.crowned + .br-champ-label { fill: var(--gold, #d0a23b); }
+  .br-champ-name { fill: var(--ink); font: 900 17px var(--sans); }
+  .br-champ-sub { fill: var(--muted); font: 700 11px var(--sans); }
+
   .bracket-card { border: 1px solid var(--rule); background: var(--white); }
   .bracket-card header {
     display: flex; justify-content: space-between; align-items: center;
@@ -181,8 +433,6 @@ const isLoser = (matchup: any, team: any) =>
     font: 800 11px var(--sans); text-transform: uppercase;
   }
   .status { color: var(--muted); }
-  .status--live { color: var(--rust); }
-  .status--final { color: var(--forest); }
   .team-row {
     display: grid; grid-template-columns: 26px 1fr auto; gap: 10px;
     align-items: center; padding: 10px;
@@ -197,7 +447,6 @@ const isLoser = (matchup: any, team: any) =>
   .team-name small { display: block; color: var(--muted); font: 700 11px var(--sans); }
   .team-row .score { font: 500 16px var(--mono); }
   .team-row.winner { background: rgba(21, 60, 44, .08); box-shadow: inset 4px 0 0 var(--forest); }
-  .team-row.winner .team-name { font-weight: 900; }
   .team-row.loser { opacity: .55; }
   .team-row.tbd { grid-template-columns: 1fr; }
   .team-row.tbd .team-name { color: var(--muted); font-style: italic; font-weight: 700; }
@@ -207,6 +456,17 @@ const isLoser = (matchup: any, team: any) =>
     gap: 18px; margin-top: 18px;
   }
   .placement-card { opacity: .92; }
+
+  .odds-chart { margin-top: 30px; }
+  .odds-wrap { border: 1px solid var(--rule); background: var(--white); padding: 12px; margin-top: 14px; }
+  .odds-wrap svg { width: 100%; height: auto; display: block; }
+  .odds-grid { stroke: var(--paper-deep); stroke-width: 1; }
+  .odds-playoff-zone { fill: rgba(208, 162, 59, .12); }
+  .odds-axis { fill: var(--muted); font: 700 11px var(--sans); }
+  .odds-label { font: 800 12px var(--sans); }
+  .odds-dot { fill: var(--rust); stroke: var(--white); stroke-width: 1; }
+  .odds-key { color: var(--rust); font-weight: 800; }
+  .section-copy { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 
   .chopped-final { margin-top: 30px; }
   .chopped-grid {
@@ -219,9 +479,4 @@ const isLoser = (matchup: any, team: any) =>
   .chopped-stats div + div { border-left: 1px solid var(--paper-deep); }
   .chopped-stats span { display: block; color: var(--muted); font: 800 11px var(--sans); text-transform: uppercase; }
   .chopped-stats strong { font: 500 20px var(--mono); }
-
-  @media (max-width: 820px) {
-    .bracket-grid { grid-template-columns: 1fr; }
-    .bracket-round__cards { justify-content: flex-start; }
-  }
 </style>

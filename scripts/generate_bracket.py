@@ -191,43 +191,46 @@ def generate_dynasty_bracket():
 
 
 def generate_chopped_final():
-    """The two Chopped finalists, from the survival-odds file + Sleeper."""
-    odds_path = os.path.join(ASTRO_DATA_DIR, "chopped_survival_odds.json")
-    try:
-        with open(odds_path, encoding="utf-8") as handle:
-            odds = json.load(handle)
-    except (OSError, ValueError):
-        return None
+    """The two Chopped finalists, derived from the Chopped league itself.
 
-    teams = odds.get("teams") or []
-    finalists = [t for t in teams if (t.get("p_survive") or 0) >= 0.999]
-    if len(finalists) != 2:
-        # During the final itself nobody is at 100%; take the top two.
-        finalists = sorted(teams, key=lambda t: -(t.get("p_survive") or 0))[:2]
-    if len(finalists) != 2:
-        return None
-
+    Chopped teams have empty rosters. Right after a chop the victim's roster
+    is not yet emptied, so with three rostered teams the lowest scorer from
+    the last completed week is the one who just went home. (The survival
+    odds file cannot be used here: in CI it is written after this script.)
+    """
     api = SleeperAPI(CHOPPED_LEAGUE_ID)
+    league = api.get_league() or {}
+    waiver_budget = (league.get("settings") or {}).get("waiver_budget") or 150
     owners, rosters = _owner_map(api)
-    roster_by_owner = {owners.get(r["roster_id"]): r for r in rosters}
-    current_week = get_current_nfl_week()
+    alive = [r for r in rosters if r.get("players")]
     final_week = 15
+    current_week = get_current_nfl_week()
     week14_scores = _week_scores(api, 14)
     final_scores = _week_scores(api, final_week) if final_week <= current_week else {}
 
+    if len(alive) == 3 and current_week >= 14:
+        # Week 14 decided the finalists; its scores identify the last chop
+        # even before the roster is emptied (and before Tuesday finality).
+        chop_scores = _week_scores(api, min(current_week, 14))
+        alive = sorted(
+            alive, key=lambda r: -(chop_scores.get(r["roster_id"]) or 0)
+        )[:2]
+    if len(alive) != 2:
+        return None
+
     enriched = []
-    for team in finalists:
-        roster = roster_by_owner.get(team["owner"]) or {}
+    for roster in alive:
         settings = roster.get("settings") or {}
         enriched.append(
             {
-                "name": team["owner"],
-                "faab_remaining": 150 - (settings.get("waiver_budget_used") or 0),
-                "week14_score": week14_scores.get(roster.get("roster_id")),
-                "score": final_scores.get(roster.get("roster_id")),
-                "p_survive": team.get("p_survive"),
+                "name": owners.get(roster["roster_id"]),
+                "faab_remaining": waiver_budget
+                - (settings.get("waiver_budget_used") or 0),
+                "week14_score": week14_scores.get(roster["roster_id"]),
+                "score": final_scores.get(roster["roster_id"]),
             }
         )
+    enriched.sort(key=lambda t: -(t["week14_score"] or 0))
 
     return {
         "week": final_week,

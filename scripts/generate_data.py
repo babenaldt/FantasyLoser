@@ -124,6 +124,43 @@ def generate_bracket():
         traceback.print_exc()
 
 
+def ensure_dynasty_title_odds_stub():
+    """Guarantee website/public/data/dynasty_title_odds.json exists.
+
+    The real file is written by scripts/generate_title_odds.py. The playoffs
+    page statically imports it, so a stub keeps fresh builds working before
+    the odds have been generated in this environment.
+    """
+    import json
+    path = os.path.join(ASTRO_DATA_DIR, "dynasty_title_odds.json")
+    if os.path.exists(path):
+        return
+    os.makedirs(ASTRO_DATA_DIR, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(
+            {"generated_at": None, "teams": [], "series": []},
+            handle, indent=2,
+        )
+    print("  • wrote dynasty_title_odds.json stub (no odds data yet)")
+
+
+def generate_title_odds():
+    """Generate championship-odds history for the /playoffs chart."""
+    print("\n" + "=" * 80)
+    print("GENERATING CHAMPIONSHIP ODDS HISTORY")
+    print("=" * 80)
+    ensure_dynasty_title_odds_stub()
+    try:
+        from generate_title_odds import main as generate_title_odds_main
+        generate_title_odds_main()
+        print("✅ Championship odds generated successfully!")
+    except Exception as e:
+        # Keep the previous odds JSON rather than breaking the deploy.
+        print(f"⚠️ Skipping title odds refresh, keeping previous data: {e}")
+        import traceback
+        traceback.print_exc()
+
+
 def generate_all(current_season_only: bool = False):
     """Generate all statistics.
     
@@ -160,6 +197,7 @@ def generate_all(current_season_only: bool = False):
         ensure_chopped_survival_odds_stub()
         ensure_chopped_survival_timeseries_stub()
         generate_bracket()
+        generate_title_odds()
         
         print("\n" + "=" * 80)
         print("✅ ALL DATA GENERATED SUCCESSFULLY!")
@@ -222,6 +260,7 @@ def generate_gameday():
     generate_weekly_reviews()
     generate_playoff_predictions()
     generate_bracket()
+    generate_title_odds()
     _validate_gameday_outputs()
     print("GAMEDAY DATA GENERATED SUCCESSFULLY!")
 
@@ -297,6 +336,7 @@ if __name__ == "__main__":
         elif arg == '--playoffs':
             generate_playoff_predictions()
             generate_bracket()
+            generate_title_odds()
         elif arg == '--quick':
             generate_all(current_season_only=True)
             generate_playoff_predictions()
