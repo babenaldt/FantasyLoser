@@ -237,8 +237,12 @@ const buildWinprobWeeks = (keep: (label: string) => boolean) =>
                 own: side === 1 ? m.score1 : m.score2,
                 opp: side === 1 ? m.score2 : m.score1,
                 oppName: side === 1 ? m.team2 : m.team1,
+                matchup: label,
               };
-            }),
+            })
+              // snapshots taken before kickoff (or between games) share an x;
+              // keep only the latest one at each spot so a team shows once
+              .filter((pt: any, i: number, arr: any[]) => i === arr.length - 1 || arr[i + 1].x !== pt.x),
             ...teamLineStyle(team),
             pointRadius: 4,
             pointHoverRadius: 6,
@@ -626,7 +630,7 @@ const winprobCharts = [
           maintainAspectRatio: false,
           clip: false,
           layout: { padding: { top: 6, right: 6 } },
-          interaction: { mode: 'nearest', intersect: false },
+          interaction: { mode: 'x', intersect: false },
           scales: {
             x: {
               type: 'linear', min: 0, max: 100,
@@ -668,7 +672,7 @@ const winprobCharts = [
               callbacks: {
                 title: (items) => items[0]?.raw?.tick || '',
                 label: (item) =>
-                  `${item.dataset.label} ${item.parsed.y.toFixed(1)}% · ${fmt(item.raw.own)}–${fmt(item.raw.opp)} vs ${item.raw.oppName} · ${item.parsed.x.toFixed(0)}% of week's games played`,
+                  `${item.dataset.label} ${Math.round(item.parsed.y)}% · ${item.raw.matchup} vs ${item.raw.oppName} · ${fmt(item.raw.own)}–${fmt(item.raw.opp)}`,
               },
             },
           },
