@@ -1,0 +1,30 @@
+{
+ "note": "VERIFIED ground truth for 2026 chopped week 14 (snapshot_chopped_week.py, sanity-gated). Sleeper's matchup API truncates historical starters arrays once roster positions change for a new week; this snapshot takes precedence.",
+ "week": 14,
+ "teams": {
+  "14": {
+   "owner_name": "BTThomp",
+   "points": 210.68,
+   "optimal": 216.68,
+   "efficiency": 97.2,
+   "bench_points": 23.9,
+   "projected": 177.16
+  },
+  "10": {
+   "owner_name": "vmaxlau",
+   "points": 191.74,
+   "optimal": 206.88,
+   "efficiency": 92.7,
+   "bench_points": 41.9,
+   "projected": 174.53
+  },
+  "12": {
+   "owner_name": "emiliosolay",
+   "points": 160.36,
+   "optimal": 190.66,
+   "efficiency": 84.1,
+   "bench_points": 48.6,
+   "projected": 186.27
+  }
+ }
+}
