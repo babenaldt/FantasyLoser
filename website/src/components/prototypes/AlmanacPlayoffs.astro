@@ -3,7 +3,7 @@ import ChartJs from '../ChartJs.astro';
 import bracketData from '../../../public/data/dynasty_bracket.json';
 import titleOddsData from '../../../public/data/dynasty_title_odds.json';
 import choppedOddsData from '../../../public/data/chopped_title_odds.json';
-import { SEAN, teamColor, teamLineStyle } from '../../lib/teamColors';
+import { teamColor, teamLineStyle } from '../../lib/teamColors';
 import winprobData from '../../../public/data/dynasty_winprob_timeseries.json';
 
 const data = bracketData as any;
@@ -142,9 +142,8 @@ const oddsPayload = showOddsChart
           byWeek.has(w) ? Math.round(byWeek.get(w) * 1000) / 10 : null
         ),
         ...style,
-        // Out of the running: same team color, dashed and thinner.
-        borderWidth: eliminated && name !== SEAN ? 1.2 : style.borderWidth,
-        borderDash: eliminated && name !== SEAN ? [4, 4] : undefined,
+        // Out of the running: same team color, dashed.
+        borderDash: eliminated ? [4, 4] : undefined,
         tension: 0.2,
         spanGaps: false,
       };
@@ -172,8 +171,7 @@ const choppedOddsPayload = showChoppedOdds
           byWeek.has(w) ? Math.round((byWeek.get(w) as number) * 1000) / 10 : null
         ),
         ...style,
-        borderWidth: chopped && name !== SEAN ? 1.2 : style.borderWidth,
-        borderDash: chopped && name !== SEAN ? [4, 4] : undefined,
+        borderDash: chopped ? [4, 4] : undefined,
         tension: 0.2,
         spanGaps: false,
         chopped,

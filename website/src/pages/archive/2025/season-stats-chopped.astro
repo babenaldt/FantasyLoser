@@ -466,7 +466,7 @@ for (const [week, moves] of [...movesByW.entries()].sort((a, b) => a[0] - b[0]))
         data: team.weekly_scores.map(w => w.points),
         borderColor: color,
         backgroundColor: color,
-        borderWidth: team.owner_name === 'SeanRabenaldt' ? 3.5 : 2, tension: 0.4, fill: false
+        borderWidth: 2, tension: 0.4, fill: false
       };
     });
 

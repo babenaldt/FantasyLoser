@@ -57,16 +57,14 @@ export function teamColorMap(names: Iterable<string>): Record<string, string> {
   return map;
 }
 
-/** Chart.js styling for one manager's line: Sean thicker and on top. */
+/** Chart.js styling for one manager's line: every team the same weight, no dots. */
 export function teamLineStyle(name: string) {
   const color = teamColor(name);
-  const isSean = name === SEAN;
   return {
     borderColor: color,
     backgroundColor: color,
-    borderWidth: isSean ? 3.5 : 1.8,
-    pointRadius: isSean ? 3 : 0,
+    borderWidth: 2,
+    pointRadius: 0,
     pointHoverRadius: 4,
-    order: isSean ? 0 : 1,
   };
 }
