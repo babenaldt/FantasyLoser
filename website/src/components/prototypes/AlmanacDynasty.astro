@@ -1,4 +1,6 @@
 ---
+import { teamColor, teamLineStyle } from '../../lib/teamColors';
+import ChartJs from '../ChartJs.astro';
 import AwardGrid from './AwardGrid.astro';
 import leagueData from '../../../public/data/season_stats_dynasty.json';
 import playoffData from '../../../public/data/dynasty_playoff_predictions.json';
@@ -48,8 +50,8 @@ const highestScorer = reduceMax(qualifiedTeams, 'total_points_scored');
 const bestManager = reduceMax(qualifiedTeams, 'efficiency_rate');
 const mostConsistent = reduceMax(qualifiedTeams, 'consistency_score');
 const benchWarmer = reduceMax(qualifiedTeams, 'points_left_on_bench');
-const waiverWizard = reduceMax(qualifiedTeams, 'points_per_faab');
-const validWaiverWizard = waiverWizard?.points_per_faab > 0 ? waiverWizard : null;
+const waiverWizard = reduceMax(qualifiedTeams, 'pickup_points');
+const validWaiverWizard = waiverWizard?.pickup_points > 0 ? waiverWizard : null;
 const boomOrBust = reduceMin(qualifiedTeams, 'consistency_score');
 const mostAverage = qualifiedTeams.length
   ? qualifiedTeams.reduce((a: any, b: any) => Math.abs(a.avg_points_per_game - avgPPG) < Math.abs(b.avg_points_per_game - avgPPG) ? a : b)
@@ -102,7 +104,7 @@ const awardItems = [
   boomOrBust && { title: 'Boom or Bust', name: boomOrBust.owner_name, stat: `${boomOrBust.consistency_score.toFixed(2)} consistency` },
   mostAverage && { title: 'Most Average Team', name: mostAverage.owner_name, stat: `${mostAverage.avg_points_per_game.toFixed(1)} ppg` },
   mostConsistent && { title: 'Most Consistent', name: mostConsistent.owner_name, stat: `${mostConsistent.consistency_score.toFixed(2)} score` },
-  validWaiverWizard && { title: 'Waiver Wire Wizard', name: validWaiverWizard.owner_name, stat: `${validWaiverWizard.points_per_faab.toFixed(2)} Pt/$` },
+  validWaiverWizard && { title: 'Waiver Wire Wizard', name: validWaiverWizard.owner_name, stat: `${validWaiverWizard.pickup_points.toFixed(1)} starting pts from pickups ($${validWaiverWizard.faab_spent} spent)` },
   benchWarmer && { title: 'Bench Warmer', name: benchWarmer.owner_name, stat: `${benchWarmer.points_left_on_bench.toFixed(1)} pts` },
   validProjectionBeater && { title: 'Projection Beater', name: validProjectionBeater.owner_name, stat: `${validProjectionBeater.projection_beat_pct.toFixed(0)}% of weeks above projection` },
   validCrystalBall && { title: 'Crystal Ball', name: validCrystalBall.owner_name, stat: `Avg ${validCrystalBall.avg_abs_projection_delta.toFixed(1)} pts from projection` },
@@ -138,10 +140,17 @@ const faabMovesByWeek = [...movesByWeek.entries()].sort((a, b) => a[0] - b[0]).m
 }));
 
 const chartLabels = sortedTeams[0]?.weekly_scores.map((week: any) => week.week) || [];
-const chartPayload = sortedTeams.map((team: any) => ({
-  label: team.owner_name,
-  data: team.weekly_scores.map((week: any) => week.points),
-}));
+// Line up each team's scores by week number (not list position), so a team
+// with a missing week can't shift its whole line.
+const chartPayload = sortedTeams.map((team: any) => {
+  const byWeek = new Map(team.weekly_scores.map((week: any) => [week.week, week.points]));
+  return {
+    label: team.owner_name,
+    data: chartLabels.map((week: number) => byWeek.get(week) ?? null),
+    ...teamLineStyle(team.owner_name),
+    tension: .2,
+  };
+});
 ---
 
 <div class="edition-bar">
@@ -187,7 +196,7 @@ const chartPayload = sortedTeams.map((team: any) => ({
         <table class="retro-table" id="almanacStatsTable">
           <thead>
             <tr>
-              {['Team','W-L','Total Points','Avg PPG','Proj +/-','Efficiency','Bench Pts','Missed Pts','Exp W-L','Luck','All-Play','Consistency','FAAB Used','Pt/$','Trend'].map((label, index) => (
+              {['Team','W-L','Total Points','Avg PPG','Proj +/-','Efficiency','Bench Pts','Missed Pts','Exp W-L','Luck','All-Play','Consistency','FAAB Used','Pickup Pts','Trend'].map((label, index) => (
                 <th data-sort-column={index} tabindex="0">{label}</th>
               ))}
             </tr>
@@ -212,7 +221,7 @@ const chartPayload = sortedTeams.map((team: any) => ({
                 <td data-value={team.all_play_wins || 0}>{team.all_play_wins || 0}-{team.all_play_losses || 0} ({((team.all_play_wins / (team.all_play_wins + team.all_play_losses)) || 0).toFixed(3)})</td>
                 <td data-value={team.consistency_score || 0}>{(team.consistency_score || 0).toFixed(2)}</td>
                 <td data-value={team.faab_spent || 0}>${team.faab_spent || 0}</td>
-                <td data-value={team.points_per_faab || 0}>{(team.points_per_faab || 0).toFixed(2)}</td>
+                <td data-value={team.pickup_points || 0}>{(team.pickup_points || 0).toFixed(1)}</td>
                 <td data-value={team.trend || 0}>{(() => { const _t = team.trend || 0; const _a = _t > 0.5 ? '▲' : (_t < -0.5 ? '▼' : '–'); return `${_a} ${Math.abs(_t).toFixed(1)}%`; })()}</td>
               </tr>
             ))}
@@ -248,7 +257,7 @@ const chartPayload = sortedTeams.map((team: any) => ({
             <div class="odds-grid">
               {loserOdds.map((team: any) => {
                 const probability = team.loser_bracket_prob * 100;
-                return <div class="odds-row"><span>{team.name}</span><i><b style={`width:${probability}%`}></b></i><strong>{probability.toFixed(1)}%</strong></div>;
+                return <div class="odds-row"><span>{team.name}</span><i><b style={`width:${probability}%;background:${teamColor(team.name)}`}></b></i><strong>{probability.toFixed(1)}%</strong></div>;
               })}
             </div>
           </>
@@ -318,7 +327,7 @@ const chartPayload = sortedTeams.map((team: any) => ({
   </>
 )}
 
-<script is:inline src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
+<ChartJs />
 <script define:vars={{ chartLabels, chartPayload }}>
   const statsTable = document.getElementById('almanacStatsTable');
   if (statsTable) {
@@ -358,17 +367,11 @@ const chartPayload = sortedTeams.map((team: any) => ({
 
   const chartCanvas = document.getElementById('almanacLeagueChart');
   if (chartCanvas && window.Chart) {
-    const colors = ['#183f32','#9b3f28','#c49a42','#2f6450','#6b4d32','#586b79','#824f66','#6a685d','#3d5a6c','#7b6634'];
     new window.Chart(chartCanvas, {
       type: 'line',
       data: {
         labels: chartLabels.map((week) => `Week ${week}`),
-        datasets: chartPayload.map((team, index) => ({
-          ...team,
-          borderColor: colors[index % colors.length],
-          backgroundColor: colors[index % colors.length],
-          tension: .2,
-        })),
+        datasets: chartPayload,
       },
       options: { responsive: true, maintainAspectRatio: false },
     });

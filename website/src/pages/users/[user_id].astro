@@ -1,4 +1,5 @@
 ---
+import ChartJs from '../../components/ChartJs.astro';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 
 export async function getStaticPaths() {
@@ -192,7 +193,7 @@ const totalProjectedPoints = recommendedLineup.reduce((sum, player) => {
 ---
 
 <BaseLayout title={isPagePreseason ? `${user.user_name} - ${league} Roster` : `${user.user_name} - Week ${current_week} Lineup Advisor`} bodyClass="user-report-page">
-  <script is:inline src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <ChartJs />
   
   <div class="page-header">
     <a href={league === 'Dynasty' ? '/season-stats-dynasty' : '/season-stats-chopped'} class="back-link">
@@ -2341,5 +2342,4 @@ const totalProjectedPoints = recommendedLineup.reduce((sum, player) => {
   </style>
 
   <!-- Chart.js -->
-  <script is:inline src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </BaseLayout>

@@ -1,0 +1,7 @@
+---
+// The one place the site loads Chart.js. Pinned to the same version as
+// package.json so every page renders charts identically and a new Chart.js
+// major release can't silently break pages. Include it once per page, before
+// any inline script that calls `new Chart(...)`.
+---
+<script is:inline src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>

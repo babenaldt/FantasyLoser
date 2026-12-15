@@ -1,4 +1,6 @@
 ---
+import { teamColorMap } from '../../../lib/teamColors';
+import ChartJs from '../../../components/ChartJs.astro';
 import BaseLayout from '../../../layouts/BaseLayout.astro';
 import leagueData from '../../../../public/data/archive/2025/season_stats_dynasty.json';
 import archiveFaabMoves from '../../../../public/data/archive/2025/archive_faab_dynasty_2025.json';
@@ -21,6 +23,7 @@ const qualifiedTeams = teams.filter(t => t.weeks_played >= 5);
 const sortedTeams = [...teams].sort((a, b) => b.total_points_scored - a.total_points_scored);
 
 const chartTeams = sortedTeams;
+const chartColors = teamColorMap(chartTeams.map((t: any) => t.owner_name));
 const weeks = chartTeams[0]?.weekly_scores.map(w => w.week) || [];
 
 const avgPPG = teams.reduce((sum, t) => sum + t.avg_points_per_game, 0) / teams.length;
@@ -32,7 +35,9 @@ const highestScorer = qualifiedTeams.length ? qualifiedTeams.reduce((prev, curre
 const mostConsistent = qualifiedTeams.length ? qualifiedTeams.reduce((prev, current) => (prev.consistency_score > current.consistency_score) ? prev : current) : null;
 const benchWarmer = qualifiedTeams.length ? qualifiedTeams.reduce((prev, current) => (prev.total_bench_points > current.total_bench_points) ? prev : current) : null;
 const waiverWizard = qualifiedTeams.length ? qualifiedTeams.reduce((prev, current) => (prev.points_per_faab > current.points_per_faab) ? prev : current) : null;
-const validWaiverWizard = waiverWizard && waiverWizard.points_per_faab > 0 ? waiverWizard : null;
+// The archived points_per_faab is season points / FAAB spent, which rewards
+// whoever spent least; hide the award rather than show a misleading winner.
+const validWaiverWizard = null as any;
 
 const boomOrBust = qualifiedTeams.length ? qualifiedTeams.reduce((prev, current) => (prev.consistency_score < current.consistency_score) ? prev : current) : null;
 const mostAverage = qualifiedTeams.length ? qualifiedTeams.reduce((prev, current) => 
@@ -515,8 +520,8 @@ for (const [week, moves] of [...movesByW.entries()].sort((a, b) => a[0] - b[0]))
     }
   </script>
   
-  <script is:inline src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script define:vars={{ chartTeams, weeks }}>
+  <ChartJs />
+  <script define:vars={{ chartTeams, weeks, chartColors }}>
     const ctx = document.getElementById('leagueChart').getContext('2d');
     
     if (Chart.getChart(ctx)) {
@@ -539,13 +544,13 @@ for (const [week, moves] of [...movesByW.entries()].sort((a, b) => a[0] - b[0]))
     ];
 
     const datasets = chartTeams.map((team, idx) => {
-      const color = colors[idx % colors.length];
+      const color = chartColors[team.owner_name];
       return {
         label: team.owner_name,
         data: team.weekly_scores.map(w => w.points),
         borderColor: color,
-        backgroundColor: color.replace('1)', '0.1)'),
-        borderWidth: 2,
+        backgroundColor: color,
+        borderWidth: team.owner_name === 'SeanRabenaldt' ? 3.5 : 2,
         tension: 0.4,
         fill: false
       };

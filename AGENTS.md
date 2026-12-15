@@ -138,7 +138,7 @@ Roster size: 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15. An expansio
 
 Roster caps: weeks 1-4 max 1 QB and 2 TE. Weeks 5-9 max 2 QB and 2 TE. Weeks 10+ max 3 QB and 3 TE.
 
-Starter slots (full chart transcribed from the commissioner's photo, revised 2026-10-01; also encoded as CHART_SLOTS in scripts/chopped_week.py, and the brief lists upcoming changes):
+Starter slots (full chart transcribed from the commissioner's photo, revised 2026-10-01; also encoded as CHART_SLOTS in scripts/chopped_rules.py, and the brief lists upcoming changes):
 - Weeks 1-4: QB, RB, WR, TE, WRT (5 starters)
 - Week 5: adds a 2nd WR -> QB, RB, WR, WR, TE, WRT (6)
 - Week 6: same 6 as week 5 (corrected 2026-10-20: the 2nd WRT actually starts week 7 — verified against Sleeper's Week 6 lineups, which field exactly 6 starters; the wrong 7-slot chart entry falsely tripped the snapshot gate and the build's corruption guard)

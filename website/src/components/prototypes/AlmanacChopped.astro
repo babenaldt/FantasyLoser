@@ -1,4 +1,6 @@
 ---
+import { teamColor, teamLineStyle } from '../../lib/teamColors';
+import ChartJs from '../ChartJs.astro';
 import AwardGrid from './AwardGrid.astro';
 import leagueData from '../../../public/data/season_stats_chopped.json';
 import userLineupsData from '../../../public/data/user_lineups_chopped.json';
@@ -20,7 +22,13 @@ const hasCompletedWeeks = teams?.some((t: any) => (t.weeks_played || 0) > 0);
 const activeTeams = (teams || []).filter((t: any) => t.weeks_played > 0);
 const qualifiedTeams = (teams || []).filter((t: any) => t.weeks_played >= 5);
 const sortedTeams = [...(teams || [])].sort((a: any, b: any) => b.total_points_scored - a.total_points_scored);
-const avgPPG = teams?.length ? teams.reduce((sum: number, t: any) => sum + (t.avg_points_per_game || 0), 0) / teams.length : 0;
+// The lineup grows from 5 starters (weeks 1-4) to 11 (week 15), so raw
+// points mostly measure how long a team survived. Every award below except
+// Highest Scorer (a season total by design) compares points PER STARTER.
+const startersInWeek = (w: number) =>
+  w <= 4 ? 5 : w <= 6 ? 6 : w <= 8 ? 7 : w <= 10 ? 8 : w <= 12 ? 9 : w <= 14 ? 10 : 11;
+const perStarter = (week: any) => week.pts_per_starter ?? (week.points / startersInWeek(week.week));
+const avgPPG = activeTeams.length ? activeTeams.reduce((sum: number, t: any) => sum + (t.avg_pts_per_starter || 0), 0) / activeTeams.length : 0;
 const highestEfficiency = teams?.length ? Math.max(...teams.map((t: any) => t.efficiency_rate || 0)) : 0;
 const totalBenchPoints = (teams || []).reduce((sum: number, t: any) => sum + (t.points_left_on_bench || 0), 0);
 const maxFAAB = 150;
@@ -31,30 +39,31 @@ const reduceMax = (items: any[], key: string) => items.length ? items.reduce((a,
 const reduceMin = (items: any[], key: string) => items.length ? items.reduce((a, b) => (a[key] < b[key] ? a : b)) : null;
 const highestScorer = reduceMax(qualifiedTeams, 'total_points_scored');
 const bestManager = reduceMax(qualifiedTeams, 'efficiency_rate');
-const mostConsistent = reduceMax(qualifiedTeams, 'consistency_score');
-const benchWarmer = reduceMax(qualifiedTeams, 'points_left_on_bench');
-const waiverWizard = reduceMax(qualifiedTeams, 'points_per_faab');
-const validWaiverWizard = waiverWizard?.points_per_faab > 0 ? waiverWizard : null;
-const livingOnEdge = reduceMin(qualifiedTeams, 'avg_safety_margin');
-const dangerZone = reduceMax(qualifiedTeams, 'close_calls');
-const validDangerZone = dangerZone?.close_calls > 0 ? dangerZone : null;
-const boomOrBust = reduceMin(qualifiedTeams, 'consistency_score');
+const mostConsistent = reduceMax(qualifiedTeams, 'consistency_per_starter');
+const benchWarmer = reduceMax(qualifiedTeams, 'avg_missed_per_starter');
+const waiverWizard = reduceMax(qualifiedTeams, 'avg_pickup_per_starter');
+const validWaiverWizard = waiverWizard?.avg_pickup_per_starter > 0 ? waiverWizard : null;
+const livingOnEdge = reduceMin(qualifiedTeams, 'avg_margin_per_starter');
+const dangerZone = reduceMax(qualifiedTeams, 'close_calls_per_starter');
+const validDangerZone = dangerZone?.close_calls_per_starter > 0 ? dangerZone : null;
+const boomOrBust = reduceMin(qualifiedTeams, 'consistency_per_starter');
 const mostAverage = qualifiedTeams.length
-  ? qualifiedTeams.reduce((a: any, b: any) => Math.abs(a.avg_points_per_game - avgPPG) < Math.abs(b.avg_points_per_game - avgPPG) ? a : b)
+  ? qualifiedTeams.reduce((a: any, b: any) => Math.abs(a.avg_pts_per_starter - avgPPG) < Math.abs(b.avg_pts_per_starter - avgPPG) ? a : b)
   : null;
-const highestAvgScore = reduceMax(activeTeams, 'avg_points_per_game');
+const highestAvgScore = reduceMax(qualifiedTeams, 'avg_pts_per_starter');
 const projectionBeater = reduceMax(qualifiedTeams, 'projection_beat_pct');
 const validProjectionBeater = (projectionBeater?.projection_beat_pct || 0) > 0 ? projectionBeater : null;
-const crystalBallCandidates = qualifiedTeams.filter((t: any) => (t.avg_abs_projection_delta || 999) < 999);
-const crystalBall = reduceMin(crystalBallCandidates, 'avg_abs_projection_delta');
-const validCrystalBall = (crystalBall?.avg_abs_projection_delta || 0) > 0 ? crystalBall : null;
+const crystalBallCandidates = qualifiedTeams.filter((t: any) => (t.avg_abs_projection_delta_per_starter || 0) > 0);
+const crystalBall = reduceMin(crystalBallCandidates, 'avg_abs_projection_delta_per_starter');
+const validCrystalBall = crystalBall || null;
 
-let highestWeeklyScore = { score: -1, owner: '', week: 0 };
-let lowestWeeklyScore = { score: 9999, owner: '', week: 0 };
+let highestWeeklyScore = { perStarter: -1, score: 0, owner: '', week: 0 };
+let lowestWeeklyScore = { perStarter: 9999, score: 0, owner: '', week: 0 };
 activeTeams.forEach((team: any) => team.weekly_scores.forEach((week: any) => {
-  if (week.week >= current_week) return;
-  if (week.points > highestWeeklyScore.score) highestWeeklyScore = { score: week.points, owner: team.owner_name, week: week.week };
-  if (week.points > 0 && week.points < lowestWeeklyScore.score) lowestWeeklyScore = { score: week.points, owner: team.owner_name, week: week.week };
+  if (week.week >= current_week || !(week.points > 0)) return;
+  const ps = perStarter(week);
+  if (ps > highestWeeklyScore.perStarter) highestWeeklyScore = { perStarter: ps, score: week.points, owner: team.owner_name, week: week.week };
+  if (ps < lowestWeeklyScore.perStarter) lowestWeeklyScore = { perStarter: ps, score: week.points, owner: team.owner_name, week: week.week };
 }));
 
 // Unluckiest Chop: eliminated team with the highest per-starter score in
@@ -62,34 +71,32 @@ activeTeams.forEach((team: any) => team.weekly_scores.forEach((week: any) => {
 // the lineup expands (5 starters weeks 1-4, 6 in week 5, 7 in weeks 6-8,
 // 8 in weeks 9-10, 9 in weeks 11-12, 10 in weeks 13-14, 11 in week 15),
 // so each elimination score is divided by that week's starter count.
-const startersInWeek = (w: number) =>
-  w <= 4 ? 5 : w === 5 ? 6 : w <= 8 ? 7 : w <= 10 ? 8 : w <= 12 ? 9 : w <= 14 ? 10 : 11;
 let unluckiestChop = { owner: '', perStarter: -1, elimScore: 0, week: 0 };
 (teams || []).forEach((t: any) => {
   if (!t.eliminated_week) return;
   const elimScoreObj = t.weekly_scores.find((w: any) => w.week === t.eliminated_week);
   const elimScore = elimScoreObj?.points || 0;
   if (elimScore <= 0) return;
-  const perStarter = elimScore / startersInWeek(t.eliminated_week);
-  if (perStarter > unluckiestChop.perStarter) unluckiestChop = { owner: t.owner_name, perStarter, elimScore, week: t.eliminated_week };
+  const elimPerStarter = elimScore / startersInWeek(t.eliminated_week);
+  if (elimPerStarter > unluckiestChop.perStarter) unluckiestChop = { owner: t.owner_name, perStarter: elimPerStarter, elimScore, week: t.eliminated_week };
 });
 
 const awardItems = [
-  highestScorer && { title: 'Highest Scorer', name: highestScorer.owner_name, stat: `${highestScorer.total_points_scored.toFixed(1)} points` },
-  highestWeeklyScore.score > -1 && { title: 'Highest Weekly Score', name: highestWeeklyScore.owner, stat: `${highestWeeklyScore.score.toFixed(1)} pts (Week ${highestWeeklyScore.week})` },
-  lowestWeeklyScore.score < 9999 && { title: 'Lowest Weekly Score', name: lowestWeeklyScore.owner, stat: `${lowestWeeklyScore.score.toFixed(1)} pts (Week ${lowestWeeklyScore.week})` },
-  highestAvgScore && { title: 'Highest Average Score', name: highestAvgScore.owner_name, stat: `${highestAvgScore.avg_points_per_game.toFixed(1)} ppg` },
+  highestScorer && { title: 'Highest Scorer', name: highestScorer.owner_name, stat: `${highestScorer.total_points_scored.toFixed(1)} points (season total)` },
+  highestWeeklyScore.perStarter > -1 && { title: 'Highest Weekly Score', name: highestWeeklyScore.owner, stat: `${highestWeeklyScore.perStarter.toFixed(1)}/starter (${highestWeeklyScore.score.toFixed(1)} pts, Week ${highestWeeklyScore.week})` },
+  lowestWeeklyScore.perStarter < 9999 && { title: 'Lowest Weekly Score', name: lowestWeeklyScore.owner, stat: `${lowestWeeklyScore.perStarter.toFixed(1)}/starter (${lowestWeeklyScore.score.toFixed(1)} pts, Week ${lowestWeeklyScore.week})` },
+  highestAvgScore && { title: 'Highest Average Score', name: highestAvgScore.owner_name, stat: `${highestAvgScore.avg_pts_per_starter.toFixed(1)} pts per starter` },
   bestManager && { title: 'Best Manager', name: bestManager.owner_name, stat: `${bestManager.efficiency_rate.toFixed(1)}% efficiency` },
-  unluckiestChop.owner && { title: 'Unluckiest Chop', name: unluckiestChop.owner, stat: `${unluckiestChop.elimScore.toFixed(1)} pts (Week ${unluckiestChop.week}, ${unluckiestChop.perStarter.toFixed(1)}/starter)` },
-  livingOnEdge && { title: 'Living on the Edge', name: livingOnEdge.owner_name, stat: `${livingOnEdge.avg_safety_margin.toFixed(1)} avg margin` },
-  validDangerZone && { title: 'Danger Zone', name: validDangerZone.owner_name, stat: `${validDangerZone.close_calls} close calls` },
-  boomOrBust && { title: 'Boom or Bust', name: boomOrBust.owner_name, stat: `${boomOrBust.consistency_score.toFixed(2)} consistency` },
-  mostAverage && { title: 'Most Average Team', name: mostAverage.owner_name, stat: `${mostAverage.avg_points_per_game.toFixed(1)} ppg` },
-  mostConsistent && { title: 'Most Consistent', name: mostConsistent.owner_name, stat: `${mostConsistent.consistency_score.toFixed(2)} score` },
-  validWaiverWizard && { title: 'Waiver Wire Wizard', name: validWaiverWizard.owner_name, stat: `${validWaiverWizard.points_per_faab.toFixed(2)} Pt/$` },
-  benchWarmer && { title: 'Bench Warmer', name: benchWarmer.owner_name, stat: `${benchWarmer.points_left_on_bench.toFixed(1)} pts` },
+  unluckiestChop.owner && { title: 'Unluckiest Chop', name: unluckiestChop.owner, stat: `${unluckiestChop.perStarter.toFixed(1)}/starter (${unluckiestChop.elimScore.toFixed(1)} pts, Week ${unluckiestChop.week})` },
+  livingOnEdge && { title: 'Living on the Edge', name: livingOnEdge.owner_name, stat: `${livingOnEdge.avg_margin_per_starter.toFixed(1)}/starter avg margin over the cut` },
+  validDangerZone && { title: 'Danger Zone', name: validDangerZone.owner_name, stat: `${validDangerZone.close_calls_per_starter} survivals by ≤1 pt/starter` },
+  boomOrBust && { title: 'Boom or Bust', name: boomOrBust.owner_name, stat: `${boomOrBust.consistency_per_starter.toFixed(2)} consistency (per starter)` },
+  mostAverage && { title: 'Most Average Team', name: mostAverage.owner_name, stat: `${mostAverage.avg_pts_per_starter.toFixed(1)} pts per starter` },
+  mostConsistent && { title: 'Most Consistent', name: mostConsistent.owner_name, stat: `${mostConsistent.consistency_per_starter.toFixed(2)} consistency (per starter)` },
+  validWaiverWizard && { title: 'Waiver Wire Wizard', name: validWaiverWizard.owner_name, stat: `${validWaiverWizard.avg_pickup_per_starter.toFixed(1)}/starter weekly from pickups (${validWaiverWizard.pickup_points.toFixed(0)} pts)` },
+  benchWarmer && { title: 'Bench Warmer', name: benchWarmer.owner_name, stat: `${benchWarmer.avg_missed_per_starter.toFixed(1)}/starter left on the bench weekly` },
   validProjectionBeater && { title: 'Projection Beater', name: validProjectionBeater.owner_name, stat: `${validProjectionBeater.projection_beat_pct.toFixed(0)}% of weeks above projection` },
-  validCrystalBall && { title: 'Crystal Ball', name: validCrystalBall.owner_name, stat: `Avg ${validCrystalBall.avg_abs_projection_delta.toFixed(1)} pts from projection` },
+  validCrystalBall && { title: 'Crystal Ball', name: validCrystalBall.owner_name, stat: `Avg ${validCrystalBall.avg_abs_projection_delta_per_starter.toFixed(1)}/starter from projection` },
 ].filter(Boolean) as { title: string; name: string; stat: string }[];
 
 // Elimination timeline rows: one per chopped team.
@@ -132,11 +139,18 @@ const faabMovesByWeek = [...movesByWeek.entries()].sort((a, b) => a[0] - b[0]).m
   total: moves.reduce((sum: number, move: any) => sum + move.bid, 0),
 }));
 
-const chartLabels = sortedTeams[0]?.weekly_scores.map((week: any) => week.week) || [];
-const chartPayload = sortedTeams.map((team: any) => ({
-  label: team.owner_name,
-  data: team.weekly_scores.map((week: any) => week.points),
-}));
+const chartLabels = [...new Set((teams || []).flatMap((t: any) => t.weekly_scores.map((w: any) => w.week)))].sort((a: any, b: any) => a - b) as number[];
+// Line up each team's scores by week number (not list position), so a team
+// with a missing week can't shift its whole line.
+const chartPayload = sortedTeams.map((team: any) => {
+  const byWeek = new Map(team.weekly_scores.map((week: any) => [week.week, week.points]));
+  return {
+    label: team.owner_name,
+    data: chartLabels.map((week: number) => byWeek.get(week) ?? null),
+    ...teamLineStyle(team.owner_name),
+    tension: .2,
+  };
+});
 ---
 
 <div class="edition-bar">
@@ -169,7 +183,7 @@ const chartPayload = sortedTeams.map((team: any) => ({
 {!isPreseason && (
   <>
     <div class="score-strip summary-strip">
-      <div class="score-strip__item"><div class="score-strip__label">League Average PPG</div><div class="score-strip__value">{avgPPG.toFixed(1)}</div></div>
+      <div class="score-strip__item"><div class="score-strip__label">League Avg Pts per Starter</div><div class="score-strip__value">{avgPPG.toFixed(1)}</div></div>
       <div class="score-strip__item"><div class="score-strip__label">Highest Efficiency</div><div class="score-strip__value">{highestEfficiency.toFixed(1)}%</div></div>
       <div class="score-strip__item"><div class="score-strip__label">Total Bench Points</div><div class="score-strip__value">{totalBenchPoints.toFixed(0)}</div></div>
       <div class="score-strip__item"><div class="score-strip__label">Most FAAB Remaining</div><div class="score-strip__value">${mostFAABRemaining}</div></div>
@@ -182,7 +196,7 @@ const chartPayload = sortedTeams.map((team: any) => ({
         <table class="retro-table" id="almanacStatsTable">
           <thead>
             <tr>
-              {['Rank','Team','Avg PPG','Proj +/-','Safety Margin','Close Calls','Efficiency','Bench Pts','Missed Pts','Consistency','FAAB Used','Pt/$'].map((label, index) => (
+              {['Rank','Team','Avg PPG','Pts/Starter','Proj +/-','Margin/Starter','Close Calls','Efficiency','Bench Pts','Missed Pts','Consistency','FAAB Used','Pickup Pts'].map((label, index) => (
                 <th data-sort-column={index} tabindex="0">{label}</th>
               ))}
             </tr>
@@ -197,15 +211,16 @@ const chartPayload = sortedTeams.map((team: any) => ({
                     : team.owner_name}
                 </td>
                 <td data-value={team.avg_points_per_game || 0}>{(team.avg_points_per_game || 0).toFixed(1)}</td>
+                <td data-value={team.avg_pts_per_starter || 0}>{(team.avg_pts_per_starter || 0).toFixed(1)}</td>
                 <td data-value={team.avg_projection_delta || 0}>{(team.avg_projection_delta || 0) > 0 ? '+' : ''}{(team.avg_projection_delta || 0).toFixed(1)}</td>
-                <td data-value={team.avg_safety_margin || 0}>{(team.avg_safety_margin || 0).toFixed(1)}</td>
-                <td data-value={team.close_calls || 0}>{team.close_calls || 0}</td>
+                <td data-value={team.avg_margin_per_starter || 0}>{(team.avg_margin_per_starter || 0).toFixed(1)}</td>
+                <td data-value={team.close_calls_per_starter || 0}>{team.close_calls_per_starter || 0}</td>
                 <td data-value={team.efficiency_rate || 0}>{(team.efficiency_rate || 0).toFixed(1)}%</td>
                 <td data-value={team.total_bench_points || 0}>{(team.total_bench_points || 0).toFixed(1)}</td>
                 <td data-value={team.points_left_on_bench || 0}>{(team.points_left_on_bench || 0).toFixed(1)}</td>
-                <td data-value={team.consistency_score || 0}>{(team.consistency_score || 0).toFixed(2)}</td>
+                <td data-value={team.consistency_per_starter || 0}>{(team.consistency_per_starter || 0).toFixed(2)}</td>
                 <td data-value={team.faab_spent || 0}>${team.faab_spent || 0}</td>
-                <td data-value={team.points_per_faab || 0}>{(team.points_per_faab || 0).toFixed(2)}</td>
+                <td data-value={team.pickup_points || 0}>{(team.pickup_points || 0).toFixed(1)}</td>
               </tr>
             ))}
           </tbody>
@@ -224,7 +239,7 @@ const chartPayload = sortedTeams.map((team: any) => ({
             const probability = (team.p_survive || 0) * 100;
             return (
               <div class="odds-row">
-                <span>{team.owner}</span><i><b style={`width:${probability}%`}></b></i><strong>{probability.toFixed(1)}%</strong>
+                <span>{team.owner}</span><i><b style={`width:${probability}%;background:${teamColor(team.owner)}`}></b></i><strong>{probability.toFixed(1)}%</strong>
               </div>
             );
           })}
@@ -354,7 +369,7 @@ const chartPayload = sortedTeams.map((team: any) => ({
   </>
 )}
 
-<script is:inline src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
+<ChartJs />
 <script define:vars={{ chartLabels, chartPayload }}>
   const statsTable = document.getElementById('almanacStatsTable');
   if (statsTable) {
@@ -394,17 +409,11 @@ const chartPayload = sortedTeams.map((team: any) => ({
 
   const chartCanvas = document.getElementById('almanacLeagueChart');
   if (chartCanvas && window.Chart) {
-    const colors = ['#183f32','#9b3f28','#c49a42','#2f6450','#6b4d32','#586b79','#824f66','#6a685d','#3d5a6c','#7b6634'];
     new window.Chart(chartCanvas, {
       type: 'line',
       data: {
         labels: chartLabels.map((week) => `Week ${week}`),
-        datasets: chartPayload.map((team, index) => ({
-          ...team,
-          borderColor: colors[index % colors.length],
-          backgroundColor: colors[index % colors.length],
-          tension: .2,
-        })),
+        datasets: chartPayload,
       },
       options: { responsive: true, maintainAspectRatio: false },
     });

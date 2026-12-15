@@ -1,4 +1,5 @@
 ---
+import ChartJs from '../components/ChartJs.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import playerData from '../../public/data/player_stats.json';
 import kickerData from '../../public/data/kicker_stats.json';
@@ -339,7 +340,7 @@ const topPlayers = {
     }
   </style>
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <ChartJs />
   
   <script define:vars={{ allPlayers, topPlayers, allKickers, allDSTs, isPreseason, prevPlayersMap: Object.fromEntries(prevPlayersMap), prevKickersMap: Object.fromEntries(prevKickersMap), prevDSTsMap: Object.fromEntries(prevDSTsMap) }}>
     let currentPosition = 'ALL';

@@ -1,4 +1,5 @@
 ---
+import ChartJs from '../../components/ChartJs.astro';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 
 export async function getStaticPaths() {
@@ -56,7 +57,7 @@ if (playedWeeks.length > 0) {
 ---
 
 <BaseLayout title={`${team} DST - Fantasy Stats`}>
-  <script is:inline src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <ChartJs />
   
   <div class="content-wrapper">
     <div class="container">

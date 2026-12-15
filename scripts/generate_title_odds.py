@@ -185,7 +185,8 @@ def _simulate_from_bracket(league, through_week, rng):
         return np.full(n_teams, 1.0 / n_teams)
 
     draws = rng.normal(
-        loc=means[None, :], scale=stds[None, :], size=(N_SIMS, n_teams, 3)
+        loc=means[None, :, None], scale=stds[None, :, None],
+        size=(N_SIMS, n_teams, 3),
     )
     winners = {}
     champion = None
@@ -193,16 +194,26 @@ def _simulate_from_bracket(league, through_week, rng):
         round_idx = min(entry["r"] - 1, 2)
 
         def resolve(roster_id, from_ref):
+            # A slot fed by an earlier matchup takes that matchup's (possibly
+            # simulated) winner, even if Sleeper has since filled in the real
+            # team: using the filled-in team would leak later results.
+            if from_ref:
+                kind, ref = next(iter(from_ref.items()))
+                if kind == "w" and ref in winners:
+                    return winners[ref]
+                if kind != "w":
+                    raise ValueError("loser-fed matchup on championship path")
             if roster_id is not None:
                 return np.full(N_SIMS, index[roster_id])
-            kind, ref = next(iter(from_ref.items()))
-            if kind == "w":
-                return winners[ref]
-            raise ValueError("loser-fed matchup on championship path")
+            raise ValueError("unresolvable bracket slot")
 
         team_a = resolve(entry.get("t1"), entry.get("t1_from"))
         team_b = resolve(entry.get("t2"), entry.get("t2_from"))
-        if entry.get("w") is not None:
+        # Only results from weeks up to this point are known. Later rounds
+        # are simulated even if Sleeper already has a winner, so the Week 15
+        # point never "knows" how the semifinals turned out.
+        decided_by = league["playoff_week_start"] + entry["r"] - 1
+        if entry.get("w") is not None and decided_by <= through_week:
             winner = np.full(N_SIMS, index[entry["w"]])
         else:
             score_a = np.take_along_axis(

@@ -181,7 +181,7 @@ def _chopped_final_matchup(week, ctx):
     from generate_bracket import generate_chopped_final
 
     final = generate_chopped_final()
-    if not final:
+    if not final or final.get("pending"):
         return {}
     api = SleeperAPI(CHOPPED_LEAGUE_ID)
     users = {u["user_id"]: u.get("display_name") for u in api.get_users() or []}

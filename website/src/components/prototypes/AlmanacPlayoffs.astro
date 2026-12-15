@@ -1,6 +1,9 @@
 ---
+import ChartJs from '../ChartJs.astro';
 import bracketData from '../../../public/data/dynasty_bracket.json';
 import titleOddsData from '../../../public/data/dynasty_title_odds.json';
+import choppedOddsData from '../../../public/data/chopped_title_odds.json';
+import { SEAN, teamColor, teamLineStyle } from '../../lib/teamColors';
 import winprobData from '../../../public/data/dynasty_winprob_timeseries.json';
 
 const data = bracketData as any;
@@ -8,6 +11,8 @@ const dynasty = data.dynasty || { rounds: [], placement: [] };
 const rounds = dynasty.rounds || [];
 const placement = dynasty.placement || [];
 const choppedFinal = data.chopped_final || null;
+const provisional = !!dynasty.provisional;
+const regularSeasonEnd = (dynasty.playoff_week_start || 15) - 1;
 
 const allMatchups = [
   ...rounds.flatMap((round: any) => round.matchups || []),
@@ -124,27 +129,54 @@ const oddsData = titleOddsData as any;
 const oddsSeries = (oddsData.series || []) as any[];
 const showOddsChart = oddsSeries.length >= 2;
 const oddsLastWeek = showOddsChart ? oddsSeries[oddsSeries.length - 1].week : 0;
-const ODDS_COLORS = ['#183f32', '#c49a42', '#2f6450', '#6b4d32', '#586b79', '#824f66', '#6a685d', '#3d5a6c', '#7b6634'];
 const oddsLabels = ['Pre', ...Array.from({ length: 17 }, (_, i) => `W${i + 1}`)];
 const oddsPayload = showOddsChart
   ? (oddsData.teams || []).map((name: string, i: number) => {
       const byWeek = new Map(oddsSeries.map((p: any) => [p.week, (p.odds || {})[name] ?? 0]));
       const latest = byWeek.get(oddsLastWeek) ?? 0;
-      const isSean = name === 'SeanRabenaldt';
       const eliminated = latest <= 0.001;
+      const style = teamLineStyle(name);
       return {
         label: name,
         data: Array.from({ length: 18 }, (_, w) =>
           byWeek.has(w) ? Math.round(byWeek.get(w) * 1000) / 10 : null
         ),
-        borderColor: isSean ? '#9b3f28' : eliminated ? '#c9c2ae' : ODDS_COLORS[i % ODDS_COLORS.length],
-        backgroundColor: isSean ? '#9b3f28' : eliminated ? '#c9c2ae' : ODDS_COLORS[i % ODDS_COLORS.length],
-        borderWidth: isSean ? 3.5 : 1.6,
-        borderDash: eliminated && !isSean ? [4, 4] : undefined,
-        pointRadius: isSean ? 3 : 0,
-        pointHoverRadius: 4,
+        ...style,
+        // Out of the running: same team color, dashed and thinner.
+        borderWidth: eliminated && name !== SEAN ? 1.2 : style.borderWidth,
+        borderDash: eliminated && name !== SEAN ? [4, 4] : undefined,
         tension: 0.2,
         spanGaps: false,
+      };
+    })
+  : [];
+
+// Chance of winning Chopped across the season (retro-simulated per week).
+const choppedOdds = choppedOddsData as any;
+const choppedSeries = (choppedOdds.series || []) as any[];
+const showChoppedOdds = choppedSeries.length >= 2;
+const choppedFinalWeek = choppedOdds.final_week || 15;
+const choppedOddsLabels = ['Pre', ...Array.from({ length: choppedFinalWeek }, (_, i) => `W${i + 1}`)];
+const choppedElim = choppedOdds.eliminated_week || {};
+const choppedOddsPayload = showChoppedOdds
+  ? (choppedOdds.teams || []).map((name: string) => {
+      const byWeek = new Map(
+        choppedSeries.filter((p: any) => name in (p.odds || {})).map((p: any) => [p.week, p.odds[name]])
+      );
+      const chopped = choppedElim[name] !== undefined;
+      const style = teamLineStyle(name);
+      return {
+        label: name,
+        // The line ends at 0% in the week the team was chopped.
+        data: Array.from({ length: choppedFinalWeek + 1 }, (_, w) =>
+          byWeek.has(w) ? Math.round((byWeek.get(w) as number) * 1000) / 10 : null
+        ),
+        ...style,
+        borderWidth: chopped && name !== SEAN ? 1.2 : style.borderWidth,
+        borderDash: chopped && name !== SEAN ? [4, 4] : undefined,
+        tension: 0.2,
+        spanGaps: false,
+        chopped,
       };
     })
   : [];
@@ -171,6 +203,7 @@ const winprobMatchups = Object.entries(winprobRaw || {})
         week: Number(week),
         label,
         team1: lastTick?.matchups[label].team1,
+        color: teamColor(lastTick?.matchups[label].team1),
         team2: lastTick?.matchups[label].team2,
         points,
       };
@@ -198,7 +231,13 @@ const defaultWinprobKey =
   </div>
 ) : (
   <section>
-    <div class="section-heading"><h2>Dynasty Bracket</h2><span>Top two seeds bye to the semifinals</span></div>
+    <div class="section-heading"><h2>{provisional ? 'Projected Bracket' : 'Dynasty Bracket'}</h2><span>Top two seeds bye to the semifinals</span></div>
+    {provisional && (
+      <div class="status-banner">
+        <strong>Not final yet</strong>
+        <span>Week {regularSeasonEnd} is still being played. This is Sleeper's bracket from the standings so far; records count completed weeks only (through Week {dynasty.records_through_week}). Seeds lock when Week {regularSeasonEnd} ends.</span>
+      </div>
+    )}
     <div class="bracket-wrap">
       <svg viewBox={`0 0 ${BR_W} ${BR_H}`} role="img" aria-label="Dynasty playoff bracket">
         {[
@@ -362,25 +401,42 @@ const defaultWinprobKey =
   </section>
 )}
 
-{choppedFinal && (
+{(choppedFinal || showChoppedOdds) && (
   <section class="chopped-final">
-    <div class="section-heading"><h2>Chopped Final</h2><span>Week {choppedFinal.week} · 11 starters · winner takes ${choppedFinal.prizes.first}, runner-up ${choppedFinal.prizes.second}</span></div>
-    <div class="chopped-grid">
-      {choppedFinal.teams.map((team: any) => (
-        <article class="bracket-card chopped-card">
-          <header><span>{team.name}</span><span class="status">${team.faab_remaining} FAAB</span></header>
-          <div class="chopped-stats">
-            <div><span>Week 14</span><strong>{fmtScore(team.week14_score)}</strong></div>
-            <div><span>Final</span><strong>{fmtScore(team.score)}</strong></div>
+    {choppedFinal && (
+      <>
+        <div class="section-heading"><h2>Chopped Final</h2><span>Week {choppedFinal.week} · 11 starters · winner takes ${choppedFinal.prizes.first}, runner-up ${choppedFinal.prizes.second}</span></div>
+        {choppedFinal.pending && (
+          <div class="status-banner">
+            <strong>Finalists not set</strong>
+            <span>Week 14 is still being played. The lowest of these three scores is chopped; the other two meet in the Week 15 final.</span>
           </div>
-        </article>
-      ))}
-    </div>
+        )}
+        <div class="chopped-grid">
+          {choppedFinal.teams.map((team: any) => (
+            <article class="bracket-card chopped-card" style={`border-top: 4px solid ${teamColor(team.name)}`}>
+              <header><span>{team.name}</span><span class="status">${team.faab_remaining} FAAB</span></header>
+              <div class="chopped-stats">
+                <div><span>Week 14</span><strong>{fmtScore(team.week14_score)}</strong></div>
+                <div><span>Final</span><strong>{fmtScore(team.score)}</strong></div>
+              </div>
+            </article>
+          ))}
+        </div>
+      </>
+    )}
+    {showChoppedOdds && (
+      <div class="odds-chart">
+        <div class="section-heading"><h2>Chance of Winning Chopped</h2><span>Through Week {choppedOdds.through_week}</span></div>
+        <p class="chart-note">After each week, the real survivors play out the rest of the season {(choppedOdds.n_sims || 0).toLocaleString()} times. Strength is each team's score against that week's league average, so the lineup growing from 5 to 11 starters doesn't skew it. A line ends the week that team was chopped.</p>
+        <div class="chart-frame"><canvas id="choppedOddsChart"></canvas></div>
+      </div>
+    )}
   </section>
 )}
 
-<script is:inline src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
-<script define:vars={{ oddsLabels, oddsPayload, winprobMatchups, defaultWinprobKey }}>
+<ChartJs />
+<script define:vars={{ oddsLabels, oddsPayload, winprobMatchups, defaultWinprobKey, choppedOddsLabels, choppedOddsPayload }}>
   const pctTick = (value) => `${value}%`;
 
   const oddsCanvas = document.getElementById('oddsChart');
@@ -391,6 +447,8 @@ const defaultWinprobKey =
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        clip: false,
+        layout: { padding: { top: 6 } },
         interaction: { mode: 'nearest', intersect: false },
         scales: {
           y: { min: 0, ticks: { callback: pctTick } },
@@ -408,14 +466,53 @@ const defaultWinprobKey =
     });
   }
 
+  const choppedCanvas = document.getElementById('choppedOddsChart');
+  if (choppedCanvas && window.Chart && choppedOddsPayload.length) {
+    new window.Chart(choppedCanvas, {
+      type: 'line',
+      data: { labels: choppedOddsLabels, datasets: choppedOddsPayload },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        clip: false,
+        layout: { padding: { top: 6 } },
+        interaction: { mode: 'nearest', intersect: false },
+        scales: {
+          y: { min: 0, ticks: { callback: pctTick } },
+          x: { ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } },
+        },
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: {
+              boxWidth: 12,
+              font: { size: 11 },
+              // 20 teams: list the ones still alive (and Sean), not the field.
+              filter: (item, data) => {
+                const ds = data.datasets[item.datasetIndex];
+                return !ds.chopped || ds.label === 'SeanRabenaldt';
+              },
+            },
+          },
+          tooltip: {
+            filter: (item) => item.parsed.y !== null,
+            callbacks: {
+              label: (item) => `${item.dataset.label}: ${item.parsed.y.toFixed(1)}%`,
+            },
+          },
+        },
+      },
+    });
+  }
+
   const winprobCanvas = document.getElementById('winprobChart');
   let winprobChart = null;
   const winprobDataset = (matchup) => [
     {
       label: `${matchup.team1} win probability`,
       data: matchup.points,
-      borderColor: '#9b3f28',
-      backgroundColor: '#9b3f28',
+      borderColor: matchup.color,
+      backgroundColor: matchup.color,
       borderWidth: 2.5,
       stepped: true,
       pointRadius: 3,
@@ -446,6 +543,8 @@ const defaultWinprobKey =
         options: {
           responsive: true,
           maintainAspectRatio: false,
+          clip: false,
+          layout: { padding: { top: 6 } },
           interaction: { mode: 'nearest', intersect: false },
           scales: {
             x: {
@@ -575,6 +674,7 @@ const defaultWinprobKey =
   }
 
   .chopped-final { margin-top: 30px; }
+  .chart-note { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
   .chopped-grid {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
     gap: 18px; margin-top: 14px;

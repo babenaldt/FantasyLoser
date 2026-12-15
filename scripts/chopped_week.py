@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from core_data import OUTPUT_DIR, SleeperAPI, make_request
 from nfl_week_helper import get_current_nfl_week, get_last_completed_nfl_week
 import xcheck
+from chopped_rules import CHART_SLOTS, calibrated_score_cv
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
@@ -68,23 +69,6 @@ def _team_keys(abbr):
             keys.add(key)
     return keys
 
-CHART_SLOTS = {
-    1:  ["QB", "RB", "WR", "TE", "WRT"],
-    2:  ["QB", "RB", "WR", "TE", "WRT"],
-    3:  ["QB", "RB", "WR", "TE", "WRT"],
-    4:  ["QB", "RB", "WR", "TE", "WRT"],
-    5:  ["QB", "RB", "WR", "WR", "TE", "WRT"],
-    6:  ["QB", "RB", "WR", "WR", "TE", "WRT"],
-    7:  ["QB", "RB", "WR", "WR", "TE", "WRT", "WRT"],
-    8:  ["QB", "RB", "WR", "WR", "TE", "WRT", "WRT"],
-    9:  ["QB", "RB", "RB", "WR", "WR", "TE", "WRT", "WRT"],
-    10: ["QB", "RB", "RB", "WR", "WR", "TE", "WRT", "WRT"],
-    11: ["QB", "RB", "RB", "WR", "WR", "TE", "TE", "WRT", "WRTQ"],
-    12: ["QB", "RB", "RB", "WR", "WR", "TE", "TE", "WRT", "WRTQ"],
-    13: ["QB", "RB", "RB", "WR", "WR", "WR", "TE", "WRT", "WRT", "WRTQ"],
-    14: ["QB", "RB", "RB", "WR", "WR", "WR", "TE", "WRT", "WRT", "WRTQ"],
-    15: ["QB", "RB", "RB", "RB", "WR", "WR", "WR", "TE", "WRT", "WRT", "WRTQ"],
-}
 
 # WRTQ is a superflex-style slot (QB/RB/WR/TE); WRT is RB/WR/TE.
 CHART_ELIGIBILITY = {
@@ -657,18 +641,11 @@ def simulate_survival(api, views, proj_by_id, rec_points, owner_name,
     import numpy as np
     from scipy.stats import t as t_dist
 
-    totals = []
-    for view in views:
-        if not view["player_ids"]:
-            continue
-        for played in range(1, completed + 1):
-            s = view["scores"].get(played) or 0
-            if s > 0:
-                totals.append(s)
-    totals = np.array(totals, dtype=float)
-    league_mean = float(totals.mean()) if len(totals) else 100.0
-    league_sd = float(totals.std(ddof=1)) if len(totals) > 1 else 25.0
-    cv = league_sd / league_mean if league_mean > 0 else 0.25
+    # Score uncertainty: the calibrated projection-miss CV from the verified
+    # weekly snapshots. (Pooling raw team scores across weeks, as this used to
+    # do, mostly measured the lineup growing from 5 to 10 starters and came
+    # out ~50% too wide, pulling every team's odds toward a coin flip.)
+    cv = calibrated_score_cv()
 
     live = {}
     for matchup in api.get_matchups(week) or []:
@@ -719,6 +696,7 @@ def simulate_survival(api, views, proj_by_id, rec_points, owner_name,
         locked = 0.0
         must_place = []  # as-set starters whose game started: lineup-locked
         live_mu = 0.0
+        live_unplayed = 0.0  # projection still to come from live games
         for pid in view["starters"]:
             actual = pp.get(pid) or 0
             team = (players.get(pid) or {}).get("team") if players else None
@@ -735,6 +713,7 @@ def simulate_survival(api, views, proj_by_id, rec_points, owner_name,
                 # remaining projection (the Sleeper app's live-total idea).
                 # The starter is still locked into their slot.
                 live_mu += actual + proj * remaining_frac(team)
+                live_unplayed += proj * remaining_frac(team)
                 must_place.append(pid)
             # "pre" starters are still changeable: the optimizer decides.
 
@@ -753,7 +732,9 @@ def simulate_survival(api, views, proj_by_id, rec_points, owner_name,
 
         picks = _optimal_fill(slots, must_place, pool, pos_of)
         unplayed_mu = live_mu + sum(pool[pid] for pid in picks)
-        sigma = 0.0 if unplayed_mu <= 0 else min(45.0, max(12.0, cv * unplayed_mu))
+        # Only points not yet scored are uncertain: live actuals are banked.
+        still_to_play = live_unplayed + sum(pool[pid] for pid in picks)
+        sigma = cv * still_to_play if still_to_play > 0 else 0.0
         teams.append({
             "owner": view["owner"],
             "locked": locked,

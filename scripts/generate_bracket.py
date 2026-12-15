@@ -18,7 +18,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core_data import ASTRO_DATA_DIR, SleeperAPI, make_request
-from nfl_week_helper import get_current_nfl_week
+from nfl_week_helper import get_current_nfl_week, get_last_completed_nfl_week
 
 DYNASTY_LEAGUE_ID = "1312064104759844864"
 CHOPPED_LEAGUE_ID = "1383538112403095552"
@@ -87,9 +87,17 @@ def generate_dynasty_bracket():
     playoff_week_start = settings.get("playoff_week_start") or 15
     playoff_teams = settings.get("playoff_teams") or 6
     current_week = get_current_nfl_week()
+    last_completed = get_last_completed_nfl_week()
+    regular_season_end = playoff_week_start - 1
+    records_through = min(regular_season_end, last_completed)
 
     owners, _ = _owner_map(api)
-    standings = _standings(api, playoff_week_start - 1)
+    # Only completed weeks count toward records: a final regular-season week
+    # that is still being played must not be credited before MNF is over.
+    standings = _standings(api, records_through)
+    # Until the regular season is complete, Sleeper's winners_bracket is a
+    # provisional fill from current standings, not the real seeding.
+    provisional = last_completed < regular_season_end
 
     bracket = (
         make_request(f"{SleeperAPI.BASE_URL}/league/{DYNASTY_LEAGUE_ID}/winners_bracket")
@@ -177,6 +185,8 @@ def generate_dynasty_bracket():
         "league_name": league.get("name") or "GM Chassis Controls Dynasty",
         "playoff_week_start": playoff_week_start,
         "current_week": current_week,
+        "provisional": provisional,
+        "records_through_week": records_through,
         "rounds": [
             {
                 "round": rnd,
@@ -205,17 +215,21 @@ def generate_chopped_final():
     alive = [r for r in rosters if r.get("players")]
     final_week = 15
     current_week = get_current_nfl_week()
-    week14_scores = _week_scores(api, 14)
+    last_completed = get_last_completed_nfl_week()
+    week14_scores = _week_scores(api, 14) if current_week >= 14 else {}
     final_scores = _week_scores(api, final_week) if final_week <= current_week else {}
 
-    if len(alive) == 3 and current_week >= 14:
-        # Week 14 decided the finalists; its scores identify the last chop
-        # even before the roster is emptied (and before Tuesday finality).
-        chop_scores = _week_scores(api, min(current_week, 14))
+    pending = False
+    if len(alive) == 3 and last_completed >= 14:
+        # Week 14 is over: its lowest scorer is the last chop, even before
+        # the commissioner empties that roster.
         alive = sorted(
-            alive, key=lambda r: -(chop_scores.get(r["roster_id"]) or 0)
+            alive, key=lambda r: -(week14_scores.get(r["roster_id"]) or 0)
         )[:2]
-    if len(alive) != 2:
+    elif len(alive) == 3 and current_week == 14:
+        # Week 14 still being played: show all three, finalists not set.
+        pending = True
+    if len(alive) != 2 and not pending:
         return None
 
     enriched = []
@@ -234,6 +248,7 @@ def generate_chopped_final():
 
     return {
         "week": final_week,
+        "pending": pending,
         "prizes": CHOPPED_FINAL_PRIZES,
         "teams": enriched,
     }

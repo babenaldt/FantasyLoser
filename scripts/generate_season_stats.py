@@ -10,7 +10,7 @@ from core_data import (
     OUTPUT_DIR, ASTRO_DATA_DIR, load_sleeper_player_lookup
 )
 from nfl_week_helper import get_last_completed_nfl_week
-from chopped_week import CHART_SLOTS
+from chopped_rules import CHART_SLOTS, starters_in_week
 
 
 def _chopped_week_corrupted(matchups, week):
@@ -132,6 +132,43 @@ def calculate_optimal_score(matchup, roster_positions, player_data):
                 
     # If optimal is less than actual (due to scoring corrections or bugs), use actual
     return max(optimal_points, matchup.get('points', 0))
+
+_CHOPPED_SLOT_ELIGIBILITY = {
+    "QB": {"QB"}, "RB": {"RB"}, "WR": {"WR"}, "TE": {"TE"},
+    "WRT": {"RB", "WR", "TE"}, "WRTQ": {"QB", "RB", "WR", "TE"},
+}
+
+
+def _chopped_lineup(week, players_points, player_data):
+    """Best possible Chopped lineup for a completed week (player ids).
+
+    Sleeper's stored Chopped starters are truncated after every roster-
+    position change, so the real lineup is lost for most past weeks. The
+    best-ball lineup from the week's chart slots stands in for it (teams ran
+    ~95% efficiency, so it is close). Fixed slots fill first, then WRT, then
+    WRTQ; with nested flex slots that greedy order is optimal.
+    """
+    slots = sorted(
+        CHART_SLOTS.get(week, []),
+        key=lambda slot: len(_CHOPPED_SLOT_ELIGIBILITY[slot]),
+    )
+    ranked = sorted(
+        ((str(pid), pts or 0) for pid, pts in (players_points or {}).items()),
+        key=lambda item: -item[1],
+    )
+    used = set()
+    lineup = []
+    for slot in slots:
+        eligible = _CHOPPED_SLOT_ELIGIBILITY[slot]
+        for pid, _pts in ranked:
+            if pid in used:
+                continue
+            if (player_data.get(pid) or {}).get('position') in eligible:
+                used.add(pid)
+                lineup.append(pid)
+                break
+    return lineup
+
 
 def calculate_season_stats(league_id, league_name):
     """Calculate season statistics for a league."""
@@ -275,6 +312,10 @@ def calculate_season_stats(league_id, league_name):
                     pass
         return _week_snaps[_w]
 
+    # Players each roster got off waivers or free agency, for the Waiver
+    # Wire Wizard award: (roster_id, player_id) while still on that roster.
+    pickup_owned = set()
+
     # Fetch weekly data
     for week in range(1, last_week_to_process + 1):
         # Calculate Best Theoretical Lineup for this week (Chopped only)
@@ -293,12 +334,26 @@ def calculate_season_stats(league_id, league_name):
             'opponent_points': 0,
             'waiver_moves': 0,
             'faab_spent': 0,
+            'pickup_points': 0,
             'has_matchup': False
         })
 
         # Get Transactions for FAAB
         transactions = api.get_transactions(week)
         if transactions:
+            # Ownership changes first, in the order they happened, so the
+            # week's lineups see who came from the wire.
+            for t in sorted(transactions, key=lambda t: t.get('status_updated') or 0):
+                # A chop empties the roster after that week's games; it must
+                # not erase the week's own pickups.
+                if t.get('status') != 'complete' or t.get('type') == 'chopped':
+                    continue
+                for pid, rid in (t.get('drops') or {}).items():
+                    pickup_owned.discard((rid, str(pid)))
+                for pid, rid in (t.get('adds') or {}).items():
+                    pickup_owned.discard((rid, str(pid)))
+                    if t.get('type') in ('waiver', 'free_agent'):
+                        pickup_owned.add((rid, str(pid)))
             for t in transactions:
                 if t.get('status') == 'complete':
                     # Count waiver moves and FAAB
@@ -333,6 +388,14 @@ def calculate_season_stats(league_id, league_name):
                     f"scripts/snapshot_chopped_week.py --week {week} (it will "
                     f"refuse if data is bad) or restore from the Sleeper app.")
             
+        # Verified snapshot scores replace Sleeper's undercounted Chopped
+        # history everywhere scores are compared (cut line, all-play), not
+        # just in each team's own total.
+        _snap_points = {int(rid): t.get('points', 0) for rid, t in _week_snap(week).items()}
+        for m in matchups:
+            if m.get('roster_id') in _snap_points:
+                m['points'] = _snap_points[m['roster_id']]
+
         # Calculate weekly elimination threshold for safety margin
         weekly_scores = [m.get('points', 0) for m in matchups]
         if "Chopped" in league_name:
@@ -416,6 +479,17 @@ def calculate_season_stats(league_id, league_name):
                 w_stats['win_loss_margin'] = win_loss_margin
                 w_stats['opponent_points'] = opponent_points
                 w_stats['projected'] = round(projected_total, 1)
+                # Lineup points from waiver / free-agent pickups.
+                if "Chopped" in league_name:
+                    lineup = _chopped_lineup(week, players_points, player_data) if points > 0 else []
+                else:
+                    lineup = [str(pid) for pid in starters if pid and str(pid) != '0']
+                w_stats['pickup_points'] = round(sum(
+                    players_points.get(pid, 0) or 0
+                    for pid in lineup if (roster_id, pid) in pickup_owned
+                ), 2)
+                if "Chopped" in league_name:
+                    w_stats['n_starters'] = starters_in_week(week)
                 # Verified snapshots (pre-corruption) override computed details too:
                 # the API's blanked starters corrupt optimal/bench/missed, not just points.
                 _snap_entry = _snap.get(str(roster_id)) if _snap else None
@@ -550,27 +624,18 @@ def calculate_season_stats(league_id, league_name):
             
             team['efficiency_rate'] = (team['total_points_scored'] / team['total_optimal_points'] * 100) if team['total_optimal_points'] > 0 else 0
             
-            # FAAB Efficiency
-            # Placeholder for now as we don't track waiver player points yet
+            # Waiver Wire Wizard: lineup points from waiver / free-agent
+            # pickups (the old Pt/$ divided TOTAL season points by FAAB spent,
+            # which rewarded whoever spent the least).
+            ws = team['weekly_scores']
+            team['pickup_points'] = round(sum(w.get('pickup_points', 0) for w in ws), 1)
+            team['pickup_share'] = round(
+                team['pickup_points'] / team['total_points_scored'] * 100, 1
+            ) if team['total_points_scored'] > 0 else 0
             team['faab_efficiency'] = 0
-            team['points_per_faab'] = 0 # Alias for Astro
-            if team['faab_spent'] > 0:
-                team['points_per_faab'] = team['total_points_scored'] / team['faab_spent'] # Using total points for now as proxy or just 0? 
-                # Actually, Pt/$ usually means points per FAAB dollar spent. 
-                # But usually it's points FROM waiver players. Since we don't track that easily yet, 
-                # let's stick to what we have or maybe just leave it as 0 if we can't calculate it accurately.
-                # However, the screenshot shows values like 2.39, 4.62. 
-                # If I look at the old code (sleeperadvisor.py), it uses waiver_player_points / waiver_spent.
-                # Since I don't have waiver_player_points, I'll leave it as 0 or maybe try to approximate it later.
-                # For now, let's just use total points / faab spent if faab > 0, but that's wrong.
-                # Let's check if I can get waiver player points. It's hard without tracking every player source.
-                # I'll leave it as is (0) or maybe just use what was there before.
-                # Wait, the previous code had `team['points_per_faab'] = 0`.
-                # But the screenshot has values.
-                # Let's look at `season-stats-dynasty.astro` again. It uses `team.points_per_faab`.
-                # If the JSON has 0, then the table will show 0.00.
-                # The user wants columns to match.
-                pass
+            team['points_per_faab'] = round(
+                team['pickup_points'] / team['faab_spent'], 2
+            ) if team['faab_spent'] > 0 else 0
 
             # All-Play Expected Wins & Luck (replaces Pythagorean, 2026-11-03)
             # Expected record = all-play win% applied to weeks played; luck
@@ -635,6 +700,10 @@ def calculate_season_stats(league_id, league_name):
                 abs_deltas = [abs(d) for d in deltas]
                 team['avg_abs_projection_delta'] = round(sum(abs_deltas) / len(abs_deltas), 1)
 
+    if "Chopped" in league_name:
+        for team in team_stats.values():
+            _add_chopped_per_starter_stats(team)
+
     # Calculate average best theoretical lineup score
     avg_best_theoretical_lineup = 0
     if best_theoretical_lineups:
@@ -662,6 +731,58 @@ def calculate_season_stats(league_id, league_name):
         'best_theoretical_lineups': best_theoretical_lineups,
         'avg_best_theoretical_lineup': round(avg_best_theoretical_lineup, 1)
     }
+
+
+def _add_chopped_per_starter_stats(team):
+    """Per-starter versions of the Chopped stats.
+
+    The Chopped lineup grows from 5 starters (weeks 1-4) to 11 (week 15), so
+    raw weekly points, margins and bench misses mostly measure how long a team
+    survived. Dividing each week by that week's starter count puts every week
+    on the same footing (league average stays ~14-17 pts per starter all
+    season), so awards compare managers rather than calendars.
+    """
+    weekly = [w for w in team.get('weekly_scores', []) if w.get('points', 0) > 0]
+    for w in team.get('weekly_scores', []):
+        n = w.get('n_starters') or starters_in_week(w['week'])
+        w['n_starters'] = n
+        w['pts_per_starter'] = round(w['points'] / n, 2) if w.get('points') else 0
+    defaults = {
+        'avg_pts_per_starter': 0, 'consistency_per_starter': 0,
+        'avg_margin_per_starter': 0, 'close_calls_per_starter': 0,
+        'avg_missed_per_starter': 0, 'avg_abs_projection_delta_per_starter': 0,
+        'avg_pickup_per_starter': 0, 'trend_per_starter': 0,
+    }
+    team.update(defaults)
+    if not weekly:
+        return
+    pps = [w['points'] / w['n_starters'] for w in weekly]
+    team['avg_pts_per_starter'] = round(statistics.mean(pps), 2)
+    if len(pps) > 1 and statistics.stdev(pps) > 0:
+        team['consistency_per_starter'] = round(statistics.mean(pps) / statistics.stdev(pps), 2)
+    # Margin above the cut line, excluding the elimination week (margin 0).
+    survived = [w for w in weekly if w.get('margin', 0) > 0]
+    if survived:
+        team['avg_margin_per_starter'] = round(
+            statistics.mean(w['margin'] / w['n_starters'] for w in survived), 2)
+    # A close call is surviving by 1 point per starter or less (5 pts in
+    # week 1, 10 in week 13), not a flat 10 pts at every lineup size.
+    team['close_calls_per_starter'] = sum(
+        1 for w in survived if w['margin'] / w['n_starters'] <= 1.0)
+    team['avg_missed_per_starter'] = round(
+        statistics.mean((w.get('missed') or 0) / w['n_starters'] for w in weekly), 2)
+    proj = [w for w in weekly if (w.get('projected') or 0) > 0]
+    if proj:
+        team['avg_abs_projection_delta_per_starter'] = round(statistics.mean(
+            abs(w['points'] - w['projected']) / w['n_starters'] for w in proj), 2)
+    team['avg_pickup_per_starter'] = round(statistics.mean(
+        (w.get('pickup_points') or 0) / w['n_starters'] for w in weekly), 2)
+    if len(pps) >= 3:
+        recent, base = pps[-2:], pps[:-2]
+        base_avg = statistics.mean(base)
+        if base_avg > 0:
+            team['trend_per_starter'] = round(
+                (statistics.mean(recent) - base_avg) / base_avg * 100, 1)
 
 
 def calculate_best_theoretical_lineup(week, dynasty_matchups, roster_positions, player_data):
