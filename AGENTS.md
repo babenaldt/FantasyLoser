@@ -122,7 +122,7 @@ Positional demand ramps as starters grow 5 -> 11. Build in this order:
 1. **RB** — the scarce one. Needed: week 5 bye cover (Walker + Hubbard both out), a 2nd startable RB from week 9. Weeks 13-14 need only 2 RBs (revised chart), so RB depth beyond 3 is a luxury, not a requirement. Never feel "done" at RB, but the old 3rd-RB mandate is gone.
 2. **WR** — 2nd WR slot opens week 5, 3 per week from 13. (The old week-8 3rd WR slot was removed in the revised chart.) With exactly 3 WRs for 3 slots in weeks 13-15, a 4th WR is the best end-of-bench stash.
 3. **QB** — a 2nd QB is only *startable* from week 11, and only in a single WRTQ slot (weeks 11-14; two in the week-15 final), not week 5. Add one on the week 10/11 waivers; QBs are cheap. The old "planned Week 5 QB spend" is obsolete: week 5's expansion spot goes to RB/WR.
-4. **TE** — 2nd TE slot opens week 11, and weeks 13-14 now carry a dedicated TE slot. Kraft + Juwan Johnson already cover it; don't churn a TE for a flier.
+4. **TE** — Only one dedicated TE slot all season (the tracker sheet has no 2nd TE slot in weeks 11-12); a 2nd TE only starts through a WRT/WRTQ flex. Kraft + Juwan Johnson already cover it; don't churn a TE for a flier.
 
 Spend triggers (exceptions to $0 default): the week-5 bye hole, fewer than 2 startable RBs entering week 9, or an injury to a starter. Expansion weeks (5, 7, 9, 11, 13, 15) need no drop — prefer adds then; on must-drop weeks (4, 6, 8, 10, 12, 14) only add windfalls (chopped teams' drops).
 
@@ -144,7 +144,7 @@ Starter slots (full chart transcribed from the commissioner's photo, revised 202
 - Week 6: same 6 as week 5 (corrected 2026-10-20: the 2nd WRT actually starts week 7 — verified against Sleeper's Week 6 lineups, which field exactly 6 starters; the wrong 7-slot chart entry falsely tripped the snapshot gate and the build's corruption guard)
 - Weeks 7-8: 2nd WRT back (7)
 - Weeks 9-10: 2nd RB replaces a WR -> QB, RB, RB, WR, WR, TE, WRT, WRT (8)
-- Weeks 11-12: 2nd TE slot opens; single WRTQ -> QB, RB, RB, WR, WR, TE, TE, WRT, WRTQ (9)
+- Weeks 11-12: single WRTQ added; still one TE slot -> QB, RB, RB, WR, WR, TE, WRT, WRT, WRTQ (9) (corrected 2026-12-14 to match the league tracker sheet)
 - Weeks 13-14: 3rd WR and a dedicated TE slot -> QB, RB, RB, WR, WR, WR, TE, WRT, WRT, WRTQ (10)
 - Week 15 (final): QB, RB x3, WR x3, TE, WRT x2, WRTQ (11)
 
