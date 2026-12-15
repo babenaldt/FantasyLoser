@@ -180,37 +180,68 @@ const choppedOddsPayload = showChoppedOdds
   : [];
 
 // In-week win probability snapshots (game-time axis).
-const winprobRaw = winprobData as any;
-const WINPROB_ORDER = ['QF1', 'QF2', 'Chopped Final', 'SF1', 'SF2', '5th Place', 'Championship', '3rd Place'];
-const winprobMatchups = Object.entries(winprobRaw || {})
-  .flatMap(([week, ticks]: [string, any]) => {
-    const labels = [...new Set((ticks || []).flatMap((t: any) => Object.keys(t.matchups || {})))];
-    return labels.map((label) => {
-      const points = (ticks || [])
-        .filter((t: any) => t.matchups?.[label])
-        .map((t: any) => ({
-          x: Math.round(t.matchups[label].game_time_pct * 1000) / 10,
-          y: Math.round(t.matchups[label].win_prob_team1 * 1000) / 10,
-          tick: t.label,
-          score1: t.matchups[label].score1,
-          score2: t.matchups[label].score2,
-        }));
-      const lastTick = [...(ticks || [])].reverse().find((t: any) => t.matchups?.[label]);
-      return {
-        key: `${week}-${label}`,
-        week: Number(week),
-        label,
-        team1: lastTick?.matchups[label].team1,
-        color: teamColor(lastTick?.matchups[label].team1),
-        team2: lastTick?.matchups[label].team2,
-        points,
-      };
-    });
-  })
-  .sort((a, b) => a.week - b.week || WINPROB_ORDER.indexOf(a.label) - WINPROB_ORDER.indexOf(b.label));
-const showWinprob = winprobMatchups.length > 0;
-const defaultWinprobKey =
-  winprobMatchups[winprobMatchups.length - 1]?.key;
+const winprobRaw = (winprobData || {}) as any;
+// One chart per league: the Dynasty playoff games share a chart, the Chopped
+// final gets its own. Each team is its own line (its chance to win its own
+// game), so a 2-game week shows 4 lines. Weeks with snapshots get a tab.
+const buildWinprobWeeks = (keep: (label: string) => boolean) =>
+  Object.entries(winprobRaw)
+    .map(([week, ticks]: [string, any]) => {
+      const ticksArr = (ticks || []) as any[];
+      const labels = [...new Set(ticksArr.flatMap((t: any) => Object.keys(t.matchups || {})))]
+        .filter(keep)
+        .sort((a, b) => WINPROB_ORDER.indexOf(a) - WINPROB_ORDER.indexOf(b));
+      const datasets: any[] = [];
+      const latest: any[] = [];
+      labels.forEach((label) => {
+        const rows = ticksArr.filter((t: any) => t.matchups?.[label]);
+        const last = rows[rows.length - 1]?.matchups[label];
+        if (!last) return;
+        [1, 2].forEach((side) => {
+          const team = last[`team${side}`];
+          datasets.push({
+            label: team,
+            matchup: label,
+            data: rows.map((t: any) => {
+              const m = t.matchups[label];
+              const p1 = m.win_prob_team1 * 100;
+              return {
+                x: Math.round(m.game_time_pct * 1000) / 10,
+                y: Math.round((side === 1 ? p1 : 100 - p1) * 10) / 10,
+                tick: t.label,
+                own: side === 1 ? m.score1 : m.score2,
+                opp: side === 1 ? m.score2 : m.score1,
+                oppName: side === 1 ? m.team2 : m.team1,
+              };
+            }),
+            ...teamLineStyle(team),
+            pointRadius: 4,
+            pointHoverRadius: 6,
+            tension: 0,
+          });
+        });
+        latest.push({
+          label,
+          team1: last.team1,
+          team2: last.team2,
+          score1: last.score1,
+          score2: last.score2,
+          p1: Math.round(last.win_prob_team1 * 1000) / 10,
+          tick: rows[rows.length - 1]?.label,
+          n: rows.length,
+        });
+      });
+      return { week: Number(week), datasets, latest };
+    })
+    .filter((w) => w.datasets.length)
+    .sort((a, b) => a.week - b.week);
+const WINPROB_ORDER = ['QF1', 'QF2', 'SF1', 'SF2', 'Championship', '3rd Place', '5th Place', 'Chopped Final'];
+const dynastyWinprob = buildWinprobWeeks((label) => label !== 'Chopped Final');
+const choppedWinprob = buildWinprobWeeks((label) => label === 'Chopped Final');
+const winprobCharts = [
+  { id: 'dynasty', weeks: dynastyWinprob },
+  { id: 'chopped', weeks: choppedWinprob },
+].filter((c) => c.weeks.length);
 ---
 
 <header class="almanac-title">
@@ -254,7 +285,7 @@ const defaultWinprobKey =
           if (slot.kind === 'bye') {
             const team = slot.team;
             return (
-              <g class="br-clickable" data-winprob-key={`${slot.sf.week}-${slot.sf.label}`}>
+              <g class="br-clickable">
                 <rect x={slot.x} y={y} width={CARD_W} height={CARD_H} class="br-card br-bye" />
                 <rect x={slot.x} y={y} width={CARD_W} height="27" class="br-bye-head" />
                 <text x={slot.x + 12} y={y + 18} class="br-head-text">BYE</text>
@@ -269,7 +300,7 @@ const defaultWinprobKey =
           }
           const matchup = slot.matchup;
           return (
-            <g class="br-clickable" data-winprob-key={`${matchup.week}-${matchup.label}`}>
+            <g class="br-clickable">
               <rect x={slot.x} y={y} width={CARD_W} height={CARD_H} class="br-card" />
               <rect x={slot.x} y={y} width={CARD_W} height="27" class="br-head" />
               <text x={slot.x + 12} y={y + 18} class="br-head-text">{matchup.label}</text>
@@ -298,7 +329,7 @@ const defaultWinprobKey =
           const matchup = card.matchup;
           const y = card.cy - CARD_H / 2;
           return (
-            <g class="br-clickable" data-winprob-key={`${matchup.week}-${matchup.label}`}>
+            <g class="br-clickable">
               <rect x={card.x} y={y} width={CARD_W} height={CARD_H} class="br-card" />
               <rect x={card.x} y={y} width={CARD_W} height="27" class="br-head" />
               <text x={card.x + 12} y={y + 18} class="br-head-text">{matchup.label}</text>
@@ -372,22 +403,19 @@ const defaultWinprobKey =
   </section>
 )}
 
-{showWinprob && (
-  <section class="winprob-chart" id="winprob">
-    <div class="section-heading"><h2>Win Probability</h2><span>Game-time axis</span></div>
-    <div class="winprob-tabs" role="tablist">
-      {winprobMatchups.map((m) => (
-        <button
-          type="button"
-          role="tab"
-          class:list={['winprob-tab', { active: m.key === defaultWinprobKey }]}
-          data-winprob-key={m.key}
-        >
-          {m.label}<small>{m.team1} vs {m.team2}</small>
-        </button>
-      ))}
-    </div>
-    <div class="chart-frame"><canvas id="winprobChart"></canvas></div>
+{dynastyWinprob.length > 0 && (
+  <section class="winprob-chart" id="winprob-dynasty">
+    <div class="section-heading"><h2>Dynasty Win Probability</h2><span>Each team's chance to win its game</span></div>
+    {dynastyWinprob.length > 1 && (
+      <div class="winprob-tabs" role="tablist">
+        {dynastyWinprob.map((w, i) => (
+          <button type="button" role="tab" class:list={['winprob-tab', { active: i === dynastyWinprob.length - 1 }]} data-chart="dynasty" data-week={w.week}>Week {w.week}</button>
+        ))}
+      </div>
+    )}
+    <div class="winprob-latest" id="winprob-latest-dynasty"></div>
+    <div class="chart-frame"><canvas id="winprobChart-dynasty"></canvas></div>
+    <p class="chart-note"><strong>How to read this:</strong> the bottom axis is <em>game time</em>, how much of the matchup's NFL action has been played, counting every starter on both teams. 0% means none of their games have kicked off; 50% means half of all their starters' game minutes are done (say, after the Sunday early games); 100% means every starter's game is over. Each dot is a snapshot the site takes during the week (Thursday night, Sunday, Monday night). The side axis is each team's chance to win right then, from points already scored plus what its starters are still projected to score. The two teams in a game always add up to 100%.</p>
   </section>
 )}
 
@@ -398,7 +426,7 @@ const defaultWinprobKey =
   </section>
 )}
 
-{(choppedFinal || showChoppedOdds) && (
+{(choppedFinal || showChoppedOdds || choppedWinprob.length > 0) && (
   <section class="chopped-final">
     {choppedFinal && (
       <>
@@ -422,6 +450,14 @@ const defaultWinprobKey =
         </div>
       </>
     )}
+    {choppedWinprob.length > 0 && (
+      <div class="winprob-chart" id="winprob-chopped">
+        <div class="section-heading"><h2>Chopped Final Win Probability</h2><span>Each finalist's chance to win</span></div>
+        <div class="winprob-latest" id="winprob-latest-chopped"></div>
+        <div class="chart-frame"><canvas id="winprobChart-chopped"></canvas></div>
+        <p class="chart-note"><strong>How to read this:</strong> the bottom axis is <em>game time</em>, how much of the final's NFL action has been played across both finalists' 11 starters: 0% before any of their games kick off, 100% when all are over. Each dot is a snapshot taken during the week; the side axis is each finalist's chance to win at that moment.</p>
+      </div>
+    )}
     {showChoppedOdds && (
       <div class="odds-chart">
         <div class="section-heading"><h2>Chance of Winning Chopped</h2><span>Through Week {choppedOdds.through_week}</span></div>
@@ -433,7 +469,7 @@ const defaultWinprobKey =
 )}
 
 <ChartJs />
-<script define:vars={{ oddsLabels, oddsPayload, winprobMatchups, defaultWinprobKey, choppedOddsLabels, choppedOddsPayload }}>
+<script define:vars={{ oddsLabels, oddsPayload, winprobCharts, choppedOddsLabels, choppedOddsPayload }}>
   const pctTick = (value) => `${value}%`;
 
   const oddsCanvas = document.getElementById('oddsChart');
@@ -502,80 +538,97 @@ const defaultWinprobKey =
     });
   }
 
-  const winprobCanvas = document.getElementById('winprobChart');
-  let winprobChart = null;
-  const winprobDataset = (matchup) => [
-    {
-      label: `${matchup.team1} win probability`,
-      data: matchup.points,
-      borderColor: matchup.color,
-      backgroundColor: matchup.color,
-      borderWidth: 2.5,
-      stepped: true,
-      pointRadius: 3,
-      pointHoverRadius: 5,
-    },
-    {
-      label: '50%',
-      data: [{ x: 0, y: 50 }, { x: 100, y: 50 }],
-      borderColor: '#998f78',
-      borderWidth: 1,
-      borderDash: [5, 5],
-      pointRadius: 0,
-    },
-  ];
-  const selectWinprob = (key, scroll) => {
-    const matchup = winprobMatchups.find((m) => m.key === key);
-    if (!matchup || !winprobCanvas || !window.Chart) return false;
-    document.querySelectorAll('.winprob-tab').forEach((tab) => {
-      tab.classList.toggle('active', tab.dataset.winprobKey === key);
-    });
-    if (winprobChart) {
-      winprobChart.data.datasets = winprobDataset(matchup);
-      winprobChart.update();
-    } else {
-      winprobChart = new window.Chart(winprobCanvas, {
+  // Win probability: one chart per league, one line per team.
+  const fmt = (v) => (v === null || v === undefined ? '0' : Number(v).toFixed(1));
+  const latestHtml = (week) =>
+    week.latest
+      .map((m) => {
+        const p2 = Math.round((100 - m.p1) * 10) / 10;
+        const when = m.tick ? `${m.tick}` : '';
+        return `<div class="wp-row"><span class="wp-label">${m.label}</span>` +
+          `<span>${m.team1} <b>${m.p1.toFixed(1)}%</b> · ${fmt(m.score1)}</span>` +
+          `<span>${m.team2} <b>${p2.toFixed(1)}%</b> · ${fmt(m.score2)}</span>` +
+          `<span class="wp-when">${when}${m.n === 1 ? ' · more dots appear as games are played' : ''}</span></div>`;
+      })
+      .join('');
+  winprobCharts.forEach((chart) => {
+    const canvas = document.getElementById(`winprobChart-${chart.id}`);
+    const latestEl = document.getElementById(`winprob-latest-${chart.id}`);
+    if (!canvas || !window.Chart) return;
+    let instance = null;
+    const show = (week) => {
+      if (latestEl) latestEl.innerHTML = latestHtml(week);
+      document.querySelectorAll(`.winprob-tab[data-chart="${chart.id}"]`).forEach((tab) => {
+        tab.classList.toggle('active', Number(tab.dataset.week) === week.week);
+      });
+      const datasets = [
+        ...week.datasets,
+        {
+          label: '50%',
+          data: [{ x: 0, y: 50 }, { x: 100, y: 50 }],
+          borderColor: '#998f78',
+          borderWidth: 1,
+          borderDash: [5, 5],
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          isGuide: true,
+        },
+      ];
+      if (instance) {
+        instance.data.datasets = datasets;
+        instance.update();
+        return;
+      }
+      instance = new window.Chart(canvas, {
         type: 'line',
-        data: { datasets: winprobDataset(matchup) },
+        data: { datasets },
         options: {
           responsive: true,
           maintainAspectRatio: false,
           clip: false,
-          layout: { padding: { top: 6 } },
+          layout: { padding: { top: 6, right: 6 } },
           interaction: { mode: 'nearest', intersect: false },
           scales: {
             x: {
               type: 'linear', min: 0, max: 100,
-              title: { display: true, text: 'Game time' },
-              ticks: { callback: pctTick, stepSize: 25 },
+              title: { display: true, text: 'Game time (share of the matchup\'s NFL games played)' },
+              ticks: { callback: (v) => `${v}%`, stepSize: 25 },
             },
-            y: { min: 0, max: 100, ticks: { callback: pctTick, stepSize: 25 } },
+            y: {
+              min: 0, max: 100,
+              title: { display: true, text: 'Chance to win' },
+              ticks: { callback: (v) => `${v}%`, stepSize: 25 },
+            },
           },
           plugins: {
-            legend: { display: false },
+            legend: {
+              position: 'bottom',
+              labels: { boxWidth: 12, font: { size: 11 }, filter: (item, data) => !data.datasets[item.datasetIndex].isGuide },
+            },
             tooltip: {
-              filter: (item) => item.datasetIndex === 0,
+              filter: (item) => !item.dataset.isGuide,
               callbacks: {
-                title: (items) => items[0].raw.tick || '',
+                title: (items) => items[0]?.raw?.tick || '',
                 label: (item) =>
-                  `${matchup.team1} ${item.parsed.y.toFixed(1)}% · ${item.raw.score1}–${item.raw.score2} · ${item.parsed.x.toFixed(0)}% game time`,
+                  `${item.dataset.label} ${item.parsed.y.toFixed(1)}% · ${fmt(item.raw.own)}–${fmt(item.raw.opp)} vs ${item.raw.oppName} · ${item.parsed.x.toFixed(0)}% played`,
               },
             },
           },
         },
       });
-    }
-    if (scroll) {
-      document.getElementById('winprob')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-    return true;
-  };
-  if (winprobCanvas && defaultWinprobKey) selectWinprob(defaultWinprobKey, false);
-  document.querySelectorAll('.winprob-tab').forEach((tab) => {
-    tab.addEventListener('click', () => selectWinprob(tab.dataset.winprobKey, false));
+    };
+    show(chart.weeks[chart.weeks.length - 1]);
+    document.querySelectorAll(`.winprob-tab[data-chart="${chart.id}"]`).forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const week = chart.weeks.find((w) => w.week === Number(tab.dataset.week));
+        if (week) show(week);
+      });
+    });
   });
   document.querySelectorAll('.br-clickable').forEach((card) => {
-    card.addEventListener('click', () => selectWinprob(card.dataset.winprobKey, true));
+    card.addEventListener('click', () => {
+      document.getElementById('winprob-dynasty')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   });
 </script>
 
@@ -666,6 +719,11 @@ const defaultWinprobKey =
   .winprob-tab.active { background: var(--forest); color: var(--white); }
   .winprob-tab.active small { color: var(--paper-deep); }
   .br-clickable { cursor: pointer; }
+  .winprob-latest { display: grid; gap: 6px; margin-top: 14px; }
+  .winprob-latest :global(.wp-row) { display: grid; grid-template-columns: 110px 1fr 1fr auto; gap: 12px; align-items: center; border: 1px solid var(--rule); background: var(--white); padding: 8px 10px; font: 700 13px var(--sans); }
+  .winprob-latest :global(.wp-label) { font: 900 11px var(--sans); text-transform: uppercase; color: var(--muted); }
+  .winprob-latest :global(.wp-when) { color: var(--muted); font-size: 12px; font-weight: 600; }
+  @media (max-width: 760px) { .winprob-latest :global(.wp-row) { grid-template-columns: 1fr 1fr; } }
   @media (max-width: 760px) {
     .chart-frame { height: 320px; }
   }
