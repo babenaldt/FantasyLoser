@@ -5,6 +5,7 @@ import titleOddsData from '../../../public/data/dynasty_title_odds.json';
 import choppedOddsData from '../../../public/data/chopped_title_odds.json';
 import { teamColor, teamLineStyle } from '../../lib/teamColors';
 import winprobData from '../../../public/data/dynasty_winprob_timeseries.json';
+import kickoffData from '../../../public/data/winprob_kickoffs.json';
 
 const data = bracketData as any;
 const dynasty = data.dynasty || { rounds: [], placement: [] };
@@ -181,6 +182,30 @@ const choppedOddsPayload = showChoppedOdds
 
 // In-week win probability snapshots (game-time axis).
 const winprobRaw = (winprobData || {}) as any;
+// x axis: share of the week's NFL games played (each game ~3h08m, Thu to Mon),
+// with a tick at the first kickoff of each game day.
+const GAME_MS = 188 * 60 * 1000;
+const kickoffsByWeek = (kickoffData || {}) as Record<string, string[]>;
+const weekShare = (week: string, iso: string) => {
+  const kicks = (kickoffsByWeek[week] || []).map((k) => Date.parse(k));
+  if (!kicks.length) return null;
+  const t = Date.parse(iso);
+  const played = kicks.reduce((sum, k) => sum + Math.min(1, Math.max(0, (t - k) / GAME_MS)), 0);
+  return Math.round((played / kicks.length) * 1000) / 10;
+};
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const dayTicksFor = (week: string) => {
+  const seen = new Set<string>();
+  const ticks: { x: number; label: string }[] = [];
+  [...(kickoffsByWeek[week] || [])].sort().forEach((k) => {
+    const day = k.slice(0, 10);
+    if (seen.has(day)) return;
+    seen.add(day);
+    const dow = DAY_NAMES[new Date(`${day}T12:00:00Z`).getUTCDay()];
+    ticks.push({ x: weekShare(week, k) ?? 0, label: dow });
+  });
+  return ticks;
+};
 // One chart per league: the Dynasty playoff games share a chart, the Chopped
 // final gets its own. Each team is its own line (its chance to win its own
 // game), so a 2-game week shows 4 lines. Weeks with snapshots get a tab.
@@ -206,7 +231,7 @@ const buildWinprobWeeks = (keep: (label: string) => boolean) =>
               const m = t.matchups[label];
               const p1 = m.win_prob_team1 * 100;
               return {
-                x: Math.round(m.game_time_pct * 1000) / 10,
+                x: weekShare(week, t.t) ?? Math.round(m.game_time_pct * 1000) / 10,
                 y: Math.round((side === 1 ? p1 : 100 - p1) * 10) / 10,
                 tick: t.label,
                 own: side === 1 ? m.score1 : m.score2,
@@ -231,7 +256,7 @@ const buildWinprobWeeks = (keep: (label: string) => boolean) =>
           n: rows.length,
         });
       });
-      return { week: Number(week), datasets, latest };
+      return { week: Number(week), datasets, latest, days: dayTicksFor(week) };
     })
     .filter((w) => w.datasets.length)
     .sort((a, b) => a.week - b.week);
@@ -415,7 +440,6 @@ const winprobCharts = [
     )}
     <div class="winprob-latest" id="winprob-latest-dynasty"></div>
     <div class="chart-frame"><canvas id="winprobChart-dynasty"></canvas></div>
-    <p class="chart-note"><strong>How to read this:</strong> the bottom axis is <em>game time</em>, how much of the matchup's NFL action has been played, counting every starter on both teams. 0% means none of their games have kicked off; 50% means half of all their starters' game minutes are done (say, after the Sunday early games); 100% means every starter's game is over. Each dot is a snapshot the site takes during the week (Thursday night, Sunday, Monday night). The side axis is each team's chance to win right then, from points already scored plus what its starters are still projected to score. The two teams in a game always add up to 100%.</p>
   </section>
 )}
 
@@ -455,7 +479,6 @@ const winprobCharts = [
         <div class="section-heading"><h2>Chopped Final Win Probability</h2><span>Each finalist's chance to win</span></div>
         <div class="winprob-latest" id="winprob-latest-chopped"></div>
         <div class="chart-frame"><canvas id="winprobChart-chopped"></canvas></div>
-        <p class="chart-note"><strong>How to read this:</strong> the bottom axis is <em>game time</em>, how much of the final's NFL action has been played across both finalists' 11 starters: 0% before any of their games kick off, 100% when all are over. Each dot is a snapshot taken during the week; the side axis is each finalist's chance to win at that moment.</p>
       </div>
     )}
     {showChoppedOdds && (
@@ -556,7 +579,9 @@ const winprobCharts = [
     const latestEl = document.getElementById(`winprob-latest-${chart.id}`);
     if (!canvas || !window.Chart) return;
     let instance = null;
+    let currentDays = [];
     const show = (week) => {
+      currentDays = week.days || [];
       if (latestEl) latestEl.innerHTML = latestHtml(week);
       document.querySelectorAll(`.winprob-tab[data-chart="${chart.id}"]`).forEach((tab) => {
         tab.classList.toggle('active', Number(tab.dataset.week) === week.week);
@@ -591,8 +616,17 @@ const winprobCharts = [
           scales: {
             x: {
               type: 'linear', min: 0, max: 100,
-              title: { display: true, text: 'Game time (share of the matchup\'s NFL games played)' },
-              ticks: { callback: (v) => `${v}%`, stepSize: 25 },
+              title: { display: true, text: "Share of week's games played" },
+              afterBuildTicks: (axis) => {
+                const days = currentDays.length ? currentDays : [0, 25, 50, 75, 100].map((x) => ({ x, label: `${x}%` }));
+                axis.ticks = days.map((d) => ({ value: d.x }));
+              },
+              ticks: {
+                autoSkip: false,
+                maxRotation: 0,
+                callback: (v) => (currentDays.find((d) => d.x === v)?.label ?? `${v}%`),
+              },
+              grid: { color: 'rgba(153, 143, 120, 0.25)' },
             },
             y: {
               min: 0, max: 100,
@@ -610,7 +644,7 @@ const winprobCharts = [
               callbacks: {
                 title: (items) => items[0]?.raw?.tick || '',
                 label: (item) =>
-                  `${item.dataset.label} ${item.parsed.y.toFixed(1)}% · ${fmt(item.raw.own)}–${fmt(item.raw.opp)} vs ${item.raw.oppName} · ${item.parsed.x.toFixed(0)}% played`,
+                  `${item.dataset.label} ${item.parsed.y.toFixed(1)}% · ${fmt(item.raw.own)}–${fmt(item.raw.opp)} vs ${item.raw.oppName} · ${item.parsed.x.toFixed(0)}% of week's games played`,
               },
             },
           },

@@ -57,6 +57,22 @@ def _kickoffs(week):
     return kickoffs
 
 
+def _game_kickoffs(week):
+    """One kickoff datetime (ET) per game in the week."""
+    try:
+        import nflreadpy as nfl
+    except ImportError:
+        return []
+    games = []
+    for game in nfl.load_schedules([2026]).iter_rows(named=True):
+        if game.get("week") != week or game.get("game_type") not in (None, "REG"):
+            continue
+        gameday, gametime = game.get("gameday"), game.get("gametime")
+        if gameday and gametime:
+            games.append(datetime.fromisoformat(f"{gameday}T{gametime}").replace(tzinfo=ET))
+    return games
+
+
 def _quarters_elapsed(kickoff, now):
     if kickoff is None:
         return 0.0
@@ -219,6 +235,26 @@ def snapshot_label(now):
     return "Pregame"
 
 
+def _write_kickoffs(week, kickoffs):
+    """Save the week's kickoff times so the chart's x axis can show how much
+    of the week's NFL slate has been played, with day-of-week ticks."""
+    if not kickoffs:
+        return
+    path = os.path.join(ASTRO_DATA_DIR, "winprob_kickoffs.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    # one entry per game: home and away share a kickoff, so count by matchup
+    data[str(week)] = sorted(k.isoformat(timespec="minutes") for k in kickoffs)
+    os.makedirs(ASTRO_DATA_DIR, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=2)
+
+
 def main(week=None, now=None):
     week = week or get_current_nfl_week()
     if week not in PLAYOFF_WEEKS:
@@ -231,6 +267,7 @@ def main(week=None, now=None):
         "kickoffs": _kickoffs(week),
         "now": now,
     }
+    _write_kickoffs(week, _game_kickoffs(week))
     matchups = {}
     matchups.update(_dynasty_matchups(week, ctx))
     matchups.update(_chopped_final_matchup(week, ctx))
