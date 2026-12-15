@@ -119,7 +119,7 @@ const tsDatasets = tsOwners.map((owner) => {
       <div class="ts-wrap">
         <h3>Survival odds as the week unfolded</h3>
         <div class="ts-frame"><canvas id="survivalTsChart"></canvas></div>
-        <p class="section-copy">Each tick is one report run — Sean in <span class="ts-key">rust</span>, every team in its site-wide color; hover for odds. The week resolves on the final tick.</p>
+        <p class="section-copy">Each tick is one report run, and every team keeps its site-wide color; hover for odds. The week resolves on the final tick.</p>
       </div>
     )}
   </section>
@@ -408,7 +408,6 @@ const tsDatasets = tsOwners.map((owner) => {
   .ts-wrap h3 { margin: 0 0 8px; font: 900 13px/1.2 var(--sans); text-transform: uppercase; letter-spacing: .06em; }
   .ts-frame { height: 360px; }
   @media (max-width: 760px) { .ts-frame { height: 280px; } }
-  .ts-key { color: var(--rust); font-weight: 800; }
 
   .status-chopped { color: var(--rust); font-weight: 800; text-transform: uppercase; font-size: 11px; letter-spacing: .06em; }
   .status-safe { color: var(--forest); font-weight: 800; text-transform: uppercase; font-size: 11px; letter-spacing: .06em; }

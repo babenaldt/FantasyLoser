@@ -1,15 +1,13 @@
 // One color per manager, used by every chart on the site, so a team looks the
-// same on the Dynasty, Chopped, playoffs and archive pages. Sean is always
-// rust. Dynasty managers got the most distinct colors (they share charts with
+// same on the Dynasty, Chopped, playoffs and archive pages. No team is drawn
+// differently from the others. Dynasty managers got the most distinct colors (they share charts with
 // only nine others); Chopped-only and archive-only managers fill in the rest.
 // Anyone not listed (a new manager next season) gets a stable color from the
 // fallback palette by name.
 
-export const SEAN = 'SeanRabenaldt';
-export const SEAN_COLOR = '#9b3f28';
 
 const TEAM_COLORS: Record<string, string> = {
-  SeanRabenaldt: SEAN_COLOR,
+  SeanRabenaldt: '#9b3f28',
   // Dynasty
   Stowers13: '#183f32',
   Sangha: '#c49a42',

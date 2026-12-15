@@ -210,7 +210,6 @@ const winprobMatchups = Object.entries(winprobRaw || {})
   .sort((a, b) => a.week - b.week || WINPROB_ORDER.indexOf(a.label) - WINPROB_ORDER.indexOf(b.label));
 const showWinprob = winprobMatchups.length > 0;
 const defaultWinprobKey =
-  winprobMatchups.find((m) => m.team1 === 'SeanRabenaldt' || m.team2 === 'SeanRabenaldt')?.key ||
   winprobMatchups[winprobMatchups.length - 1]?.key;
 ---
 
@@ -485,10 +484,10 @@ const defaultWinprobKey =
             labels: {
               boxWidth: 12,
               font: { size: 11 },
-              // 20 teams: list the ones still alive (and Sean), not the field.
+              // 20 teams: list the ones still alive, not the field.
               filter: (item, data) => {
                 const ds = data.datasets[item.datasetIndex];
-                return !ds.chopped || ds.label === 'SeanRabenaldt';
+                return !ds.chopped;
               },
             },
           },
