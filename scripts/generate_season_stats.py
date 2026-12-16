@@ -729,7 +729,11 @@ def calculate_season_stats(league_id, league_name):
         'generated_at': __import__('datetime').datetime.now().isoformat(),
         'teams': stats_list,
         'best_theoretical_lineups': best_theoretical_lineups,
-        'avg_best_theoretical_lineup': round(avg_best_theoretical_lineup, 1)
+        'avg_best_theoretical_lineup': round(avg_best_theoretical_lineup, 1),
+        # lineups grow from 5 to 11 starters, so compare weeks per starter
+        'avg_best_theoretical_per_starter': round(
+            sum(w['points'] / w['starters'] for w in best_theoretical_lineups) / len(best_theoretical_lineups), 2
+        ) if best_theoretical_lineups else 0
     }
 
 
@@ -785,93 +789,61 @@ def _add_chopped_per_starter_stats(team):
                 (statistics.mean(recent) - base_avg) / base_avg * 100, 1)
 
 
+_SLOT_LABELS = {"WRT": "W/R/T", "WRTQ": "W/R/T/Q"}
+
+
 def calculate_best_theoretical_lineup(week, dynasty_matchups, roster_positions, player_data):
-    """Calculate the best possible lineup for a given week using Dynasty player pool."""
-    if not dynasty_matchups:
+    """Best possible Chopped lineup for a week, from the Dynasty league's
+    player pool, using that week's starting slots from the commissioner's
+    chart (5 starters in week 1 growing to 11 in week 15).
+
+    roster_positions is unused: Sleeper only reports the league's current
+    slots, not the ones each past week was played with.
+    """
+    if not dynasty_matchups or week not in CHART_SLOTS:
         return None
 
-    all_player_scores = {}
+    scores = {}
     for matchup in dynasty_matchups:
         if matchup.get('points', 0) > 0:
-            players_points = matchup.get('players_points', {}) or {}
-            for player_id, pts in players_points.items():
-                if player_id and pts > 0:
-                    all_player_scores[player_id] = pts
-
-    if not all_player_scores:
+            for player_id, pts in (matchup.get('players_points') or {}).items():
+                if player_id and pts and pts > 0:
+                    scores[str(player_id)] = max(pts, scores.get(str(player_id), 0))
+    if not scores:
         return None
 
-    # Group players by position
-    position_players = {}
-    for player_id, pts in all_player_scores.items():
-        player_id = str(player_id)
-        player_info = player_data.get(player_id, {})
-        position = player_info.get('position', 'UNKNOWN')
-        if position not in position_players:
-            position_players[position] = []
-        
-        first_name = player_info.get('first_name', '')
-        last_name = player_info.get('last_name', 'Unknown')
-        full_name = f"{first_name} {last_name}".strip()
-        if not full_name or full_name == 'Unknown':
-             full_name = player_info.get('full_name', 'Unknown Player')
+    ranked = sorted(scores.items(), key=lambda item: -item[1])
+    chart = CHART_SLOTS[week]
+    # Fixed slots first, then W/R/T, then W/R/T/Q: with nested flex slots
+    # that greedy order is optimal. Output keeps the chart's slot order.
+    fill_order = sorted(range(len(chart)), key=lambda i: len(_CHOPPED_SLOT_ELIGIBILITY[chart[i]]))
+    picks = {}
+    used = set()
+    for i in fill_order:
+        eligible = _CHOPPED_SLOT_ELIGIBILITY[chart[i]]
+        for pid, pts in ranked:
+            if pid in used:
+                continue
+            info = player_data.get(pid) or {}
+            if info.get('position') not in eligible:
+                continue
+            used.add(pid)
+            name = f"{info.get('first_name', '')} {info.get('last_name', '')}".strip() or info.get('full_name') or 'Unknown Player'
+            picks[i] = {
+                'slot': _SLOT_LABELS.get(chart[i], chart[i]),
+                'player': name,
+                'team': info.get('team') or 'FA',
+                'position': info.get('position'),
+                'points': pts,
+            }
+            break
 
-        position_players[position].append({
-            'player_id': player_id,
-            'name': full_name,
-            'position': position,
-            'team': player_info.get('team', 'FA'),
-            'points': pts
-        })
-
-    # Sort each position by points descending
-    for pos in position_players:
-        position_players[pos].sort(key=lambda x: x['points'], reverse=True)
-
-    # Fill roster positions with best available players
-    best_lineup = []
-    used_players = set()
-
-    for roster_slot in roster_positions:
-        if roster_slot == 'BN':
-            continue
-        
-        eligible_positions = []
-        if roster_slot == 'FLEX':
-            eligible_positions = ['RB', 'WR', 'TE']
-        elif roster_slot == 'SUPER_FLEX':
-            eligible_positions = ['QB', 'RB', 'WR', 'TE']
-        elif roster_slot == 'REC_FLEX':
-            eligible_positions = ['WR', 'TE']
-        else:
-            eligible_positions = [roster_slot]
-        
-        best_player = None
-        for pos in eligible_positions:
-            if pos in position_players:
-                for player in position_players[pos]:
-                    if player['player_id'] not in used_players:
-                        if best_player is None or player['points'] > best_player['points']:
-                            best_player = player
-                        # Since list is sorted, the first available player for this pos is the best for this pos
-                        # But we need to compare across eligible positions (e.g. RB vs WR for FLEX)
-                        break 
-        
-        if best_player:
-            used_players.add(best_player['player_id'])
-            best_lineup.append({
-                'slot': roster_slot,
-                'player': best_player['name'],
-                'team': best_player['team'],
-                'position': best_player['position'],
-                'points': best_player['points']
-            })
-
-    total_points = sum(p['points'] for p in best_lineup)
+    lineup = [picks[i] for i in range(len(chart)) if i in picks]
     return {
         "week": week,
-        "points": round(total_points, 1),
-        "lineup": best_lineup
+        "points": round(sum(p['points'] for p in lineup), 1),
+        "starters": len(chart),
+        "lineup": lineup,
     }
 
 

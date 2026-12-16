@@ -7,7 +7,7 @@ import userLineupsData from '../../../public/data/user_lineups_chopped.json';
 import weeklyReviewData from '../../../public/data/weekly_reviews_chopped.json';
 import survivalDataRaw from '../../../public/data/chopped_survival_odds.json';
 
-const { league_name, season, teams, current_week, best_theoretical_lineups, avg_best_theoretical_lineup } = leagueData as any;
+const { league_name, season, teams, current_week, best_theoretical_lineups, avg_best_theoretical_per_starter } = leagueData as any;
 const slugify = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const userLineupUsers = ((userLineupsData as any).users || []).map((u: any) => slugify(u.user_name));
 const hasUserPage = (ownerName: string) => userLineupUsers.includes(slugify(ownerName));
@@ -343,17 +343,19 @@ const chartPayload = sortedTeams.map((team: any) => {
       <section>
         <div class="section-heading"><h2>Best Theoretical Lineup by Week</h2></div>
         <p class="section-copy">
-          The highest possible scoring lineup constructed from ALL players in the Chopped league.
-          {' '}<strong>Season Average: {avg_best_theoretical_lineup} pts</strong>
+          The highest-scoring lineup possible each week from every player rostered in the Dynasty league, using that week's Chopped starting slots (5 starters in Week 1, growing to 11 by Week 15).
+          {' '}<strong>Season average: {avg_best_theoretical_per_starter} pts per starter</strong>
         </p>
         <div class="retro-table-wrap">
           <table class="retro-table">
-            <thead><tr><th>Week</th><th>Total Points</th><th>Optimal Lineup</th></tr></thead>
+            <thead><tr><th>Week</th><th>Starters</th><th>Total Points</th><th>Per Starter</th><th>Optimal Lineup</th></tr></thead>
             <tbody>
               {(best_theoretical_lineups || []).map((weekData: any) => (
                 <tr>
                   <td class="rank">Week {weekData.week}</td>
+                  <td>{weekData.starters ?? (weekData.lineup || []).length}</td>
                   <td><strong>{weekData.points}</strong></td>
+                  <td>{(weekData.points / (weekData.starters || (weekData.lineup || []).length || 1)).toFixed(1)}</td>
                   <td class="lineup-cell">
                     {(weekData.lineup || []).map((player: any) => (
                       <span class="lineup-chip"><strong>{player.slot}:</strong> {player.player} ({player.points})</span>
