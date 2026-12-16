@@ -28,6 +28,11 @@ const loserOdds = Object.entries(probabilities)
   .map(([name, data]: [string, any]) => ({ name, ...data }))
   .filter((team: any) => team.loser_bracket_prob > 0)
   .sort((a: any, b: any) => b.loser_bracket_prob - a.loser_bracket_prob);
+// Once the playoffs start, only teams still alive for the title are charted.
+const titleOdds = Object.entries(probabilities)
+  .map(([name, data]: [string, any]) => ({ name, ...data }))
+  .filter((team: any) => (team.championship_prob || 0) > 0)
+  .sort((a: any, b: any) => b.championship_prob - a.championship_prob);
 const combinedOdds = Object.entries(probabilities)
   .map(([name, data]: [string, any]) => ({ name, ...data }))
   .sort((a: any, b: any) => ((b.playoff_odds || 0) - (a.playoff_odds || 0)) || ((b.championship_prob || 0) - (a.championship_prob || 0)));
@@ -232,6 +237,19 @@ const chartPayload = sortedTeams.map((team: any) => {
 
     {hasMeaningfulPredictions && (
       <section>
+        {isPlayoffs && titleOdds.length > 0 ? (
+          <>
+            <div class="section-heading"><h2>Title Odds</h2></div>
+            <div class="odds-grid">
+              {titleOdds.map((team: any) => {
+                const probability = team.championship_prob * 100;
+                return <div class="odds-row"><span>{team.name}</span><i><b style={`width:${probability}%;background:${teamColor(team.name)}`}></b></i><strong>{probability.toFixed(1)}%</strong></div>;
+              })}
+            </div>
+            <p class="odds-note">Teams still alive in the winners bracket, from 10,000 playoff sims.</p>
+          </>
+        ) : (
+        <>
         <div class="section-heading"><h2>Playoff &amp; Title Odds</h2></div>
         <div class="retro-table-wrap">
           <table class="retro-table odds-table">
@@ -251,6 +269,8 @@ const chartPayload = sortedTeams.map((team: any) => {
         </div>
         <p class="odds-note">10,000 sims per week. 100% means the team made it in every sim — not a mathematical clinch.</p>
         <p class="odds-note">Roster-strength read, not a prediction: sims assume optimal lineups every week and don&rsquo;t model in-season injuries, bye-week crunches, or imperfect start/sit calls.</p>
+        </>
+        )}
         {isPlayoffs && loserOdds.length > 0 && (
           <>
             <div class="section-heading"><h2>Loser Bracket Odds</h2></div>
