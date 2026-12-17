@@ -206,6 +206,9 @@ PLAYER_LOOKUP_FIELDS = (
     'position',
     'team',
     'status',
+    'espn_id',
+    'injury_status',
+    'injury_body_part',
 )
 
 

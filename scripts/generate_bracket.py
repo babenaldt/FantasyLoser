@@ -17,7 +17,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core_data import ASTRO_DATA_DIR, SleeperAPI, make_request
+from core_data import ASTRO_DATA_DIR, SleeperAPI, load_sleeper_player_lookup, make_request
 from nfl_week_helper import get_current_nfl_week, get_last_completed_nfl_week
 
 DYNASTY_LEAGUE_ID = "1312064104759844864"
@@ -254,6 +254,53 @@ def generate_chopped_final():
     }
 
 
+def build_dynasty_rosters(owners, rosters, lookup):
+    """Each team's players, small enough for a phone widget to fetch.
+
+    The Claude iPhone widget cannot call Sleeper, so it reads this file to know
+    which ESPN headlines are about a team's players and to show injury tags.
+    """
+    teams = []
+    for roster in rosters:
+        starters = set(roster.get("starters") or [])
+        players = []
+        for pid in roster.get("players") or []:
+            info = lookup.get(str(pid)) or {}
+            name = info.get("full_name") or " ".join(
+                part for part in (info.get("first_name"), info.get("last_name")) if part
+            )
+            players.append({
+                "id": str(pid),
+                "name": name or str(pid),
+                "pos": info.get("position") or "",
+                "team": info.get("team") or "",
+                "espn_id": str(info["espn_id"]) if info.get("espn_id") else None,
+                "injury": info.get("injury_status") or None,
+                "body_part": info.get("injury_body_part") or None,
+                "starter": pid in starters,
+            })
+        teams.append({
+            "roster_id": roster.get("roster_id"),
+            "name": owners.get(roster.get("roster_id")),
+            "players": players,
+        })
+    return {"generated_at": datetime.now().isoformat(timespec="seconds"), "teams": teams}
+
+
+def generate_dynasty_rosters():
+    api = SleeperAPI(DYNASTY_LEAGUE_ID)
+    owners, rosters = _owner_map(api)
+    lookup = load_sleeper_player_lookup()
+    if not lookup:
+        lookup = SleeperAPI.get_all_players() or {}
+    data = build_dynasty_rosters(owners, rosters, lookup)
+    path = os.path.join(ASTRO_DATA_DIR, "dynasty_rosters.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, separators=(",", ":"))
+    print(f"  Saved rosters: {path}")
+    return data
+
+
 def main():
     data = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
@@ -265,6 +312,10 @@ def main():
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(data, handle, indent=2)
     print(f"  Saved bracket: {path}")
+    try:
+        generate_dynasty_rosters()
+    except Exception as exc:  # the bracket matters more than the widget file
+        print(f"  Warning: could not write dynasty_rosters.json: {exc}")
     return data
 
 
