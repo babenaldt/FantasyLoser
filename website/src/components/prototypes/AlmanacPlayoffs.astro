@@ -634,7 +634,9 @@ const winprobCharts = [
           maintainAspectRatio: false,
           clip: false,
           layout: { padding: { top: 6, right: 6 } },
-          interaction: { mode: 'x', intersect: false },
+          // every team at the one snapshot nearest the cursor; 'x' mode also
+          // caught the snapshot next to it and listed each team twice
+          interaction: { mode: 'nearest', axis: 'x', intersect: false },
           scales: {
             x: {
               type: 'linear', min: 0, max: 100,
