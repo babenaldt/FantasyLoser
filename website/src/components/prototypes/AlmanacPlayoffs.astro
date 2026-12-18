@@ -209,6 +209,9 @@ const dayTicksFor = (week: string) => {
 // One chart per league: the Dynasty playoff games share a chart, the Chopped
 // final gets its own. Each team is its own line (its chance to win its own
 // game), so a 2-game week shows 4 lines. Weeks with snapshots get a tab.
+// Two snapshots closer than this (in % of the week's games played) draw as
+// one doubled dot, e.g. the pregame tick and the first TNF tick at kickoff.
+const MIN_POINT_GAP = 0.5;
 const buildWinprobWeeks = (keep: (label: string) => boolean) =>
   Object.entries(winprobRaw)
     .map(([week, ticks]: [string, any]) => {
@@ -240,9 +243,10 @@ const buildWinprobWeeks = (keep: (label: string) => boolean) =>
                 matchup: label,
               };
             })
-              // snapshots taken before kickoff (or between games) share an x;
-              // keep only the latest one at each spot so a team shows once
-              .filter((pt: any, i: number, arr: any[]) => i === arr.length - 1 || arr[i + 1].x !== pt.x),
+              // snapshots taken before kickoff (or between games, or minutes
+              // apart at kickoff) land on or next to the same x; keep only the
+              // latest one in each spot so a team's dots don't sit doubled
+              .filter((pt: any, i: number, arr: any[]) => i === arr.length - 1 || arr[i + 1].x - pt.x >= MIN_POINT_GAP),
             ...teamLineStyle(team),
             pointRadius: 4,
             pointHoverRadius: 6,
