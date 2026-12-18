@@ -248,7 +248,7 @@ const buildWinprobWeeks = (keep: (label: string) => boolean) =>
               // latest one in each spot so a team's dots don't sit doubled
               .filter((pt: any, i: number, arr: any[]) => i === arr.length - 1 || arr[i + 1].x - pt.x >= MIN_POINT_GAP),
             ...teamLineStyle(team),
-            pointRadius: 4,
+            pointRadius: 0, // plain lines; a dot appears only on hover
             pointHoverRadius: 6,
             tension: 0,
           });
