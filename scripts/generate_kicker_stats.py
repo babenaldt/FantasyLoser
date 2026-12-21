@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-Generate kicker statistics from nflverse team stats and rosters.
+Generate kicker statistics from nflverse weekly player stats.
 """
 
 import json
 import os
 from datetime import datetime
 import nflreadpy as nfl
+import pandas as pd
 from core_data import calculate_fantasy_points, SCORING_PRESETS
 # from player_detail_generator import generate_player_detail_page
 
@@ -25,7 +26,7 @@ def generate_kicker_stats():
     print(f"Using season: {current_season}")
     
     try:
-        team_stats = nfl.load_team_stats([current_season]).to_pandas()
+        player_stats = nfl.load_player_stats([current_season]).to_pandas()
         rosters = nfl.load_rosters([current_season]).to_pandas()
     except Exception as e:
         print(f"Warning: No data for {current_season}: {e}")
@@ -36,16 +37,23 @@ def generate_kicker_stats():
         print(f"Created empty kicker_stats.json (preseason)")
         return
     
-    kickers = rosters[rosters['position'] == 'K'][['team', 'full_name', 'gsis_id', 'birth_date']].copy()
-    kickers = kickers.rename(columns={'full_name': 'player_name', 'gsis_id': 'player_id'})
+    # Use each kicker's own rows. Team totals would credit every kicker on a
+    # roster with the whole team's kicks, whoever took them.
+    kickers = player_stats[player_stats['position'] == 'K'].sort_values('week').copy()
+    kickers['player_name'] = kickers['player_display_name']
+    kick_cols = [c for c in kickers.columns if c.startswith(('fg_made', 'pat_'))]
+    kick_cols = [c for c in kick_cols if pd.api.types.is_numeric_dtype(kickers[c])]
+    kick_cols += ['fg_att', 'fg_missed']
+    kickers[kick_cols] = kickers[kick_cols].fillna(0)
+    birth_dates = {
+        pid: bd for pid, bd in zip(rosters['gsis_id'], rosters['birth_date'])
+        if pid and pd.notna(bd)
+    }
     
-    print(f"Found {len(kickers)} kickers")
+    print(f"Found {kickers['player_id'].nunique()} kickers")
     
-    reg_stats = team_stats[team_stats['season_type'] == 'REG'].copy()
-    post_stats = team_stats[team_stats['season_type'] == 'POST'].copy()
-    
-    kicker_stats = reg_stats.merge(kickers, on='team', how='inner')
-    post_kicker_stats = post_stats.merge(kickers, on='team', how='inner') if len(post_stats) > 0 else None
+    kicker_stats = kickers[kickers['season_type'] == 'REG']
+    post_kicker_stats = kickers[kickers['season_type'] == 'POST']
     
     # Build player data structure
     players_dict = {}
@@ -59,13 +67,14 @@ def generate_kicker_stats():
                 'player_id': player_id,
                 'position': 'K',
                 'team': row['team'],
-                'birth_date': str(row.get('birth_date')) if row.get('birth_date') else None,
+                'birth_date': str(birth_dates[player_id]) if player_id in birth_dates else None,
                 'games_played': 0,
                 'total_points': 0,
                 'weekly_stats': []
             }
         
         player = players_dict[player_id]
+        player['team'] = row['team']  # rows run in week order: latest team wins
         
         # Calculate fantasy points using distance-based FG scoring
         raw_stats = {

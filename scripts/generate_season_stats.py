@@ -10,7 +10,7 @@ from core_data import (
     OUTPUT_DIR, ASTRO_DATA_DIR, load_sleeper_player_lookup
 )
 from nfl_week_helper import get_last_completed_nfl_week
-from chopped_rules import CHART_SLOTS, starters_in_week
+from chopped_rules import CHART_SLOTS, FINAL_WEEK, starters_in_week
 
 
 def _chopped_week_corrupted(matchups, week):
@@ -226,6 +226,10 @@ def calculate_season_stats(league_id, league_name):
         sleeper_completed = max(0, current_week - 1)
         last_week_to_process = max(sleeper_completed, date_completed)
     
+    if "Chopped" in league_name:
+        # The league ends with the final; later NFL weeks are not Chopped weeks.
+        last_week_to_process = min(last_week_to_process, FINAL_WEEK)
+
     print(f"    Sleeper leg={current_week}, date_completed={date_completed}, last_week_to_process={last_week_to_process}")
 
     # Pre-compute chopped elimination schedule (how many teams cut each week)

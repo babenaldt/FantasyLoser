@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from core_data import OUTPUT_DIR, SleeperAPI, make_request
 from nfl_week_helper import get_current_nfl_week, get_last_completed_nfl_week
 import xcheck
-from chopped_rules import CHART_SLOTS, calibrated_score_cv
+from chopped_rules import CHART_SLOTS, FINAL_WEEK, calibrated_score_cv
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
@@ -1335,6 +1335,9 @@ def main():
                         help="Re-download 2025 winning and losing waiver bids")
     parser.add_argument("--owner", default=OWNER)
     args = parser.parse_args()
+    if get_current_nfl_week() > FINAL_WEEK:
+        print(f"Chopped ended with the Week {FINAL_WEEK} final; no brief to generate.")
+        return
     brief = build_brief(args.owner, args.refresh_history)
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     with open(BRIEF_PATH, "w", encoding="utf-8") as handle:

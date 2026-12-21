@@ -3,7 +3,7 @@
 import json
 from datetime import datetime
 import nflreadpy as nfl
-from core_data import calculate_fantasy_points, SCORING_PRESETS, ensure_directories, ROSTERABLE_POSITIONS, OUTPUT_DIR, ASTRO_DATA_DIR, save_json
+from core_data import calculate_fantasy_points, fumbles_lost, interceptions_thrown, SCORING_PRESETS, ensure_directories, ROSTERABLE_POSITIONS, OUTPUT_DIR, ASTRO_DATA_DIR, save_json
 
 
 SEASON = 2026
@@ -152,22 +152,22 @@ def generate_defense_stats_json():
                 if position == 'QB':
                     raw['passing_yards'] += (row.get('passing_yards', 0) or 0)
                     raw['passing_tds'] += (row.get('passing_tds', 0) or 0)
-                    raw['interceptions'] += (row.get('interceptions', 0) or 0)
+                    raw['interceptions'] += interceptions_thrown(row)
                     raw['rushing_yards'] += (row.get('rushing_yards', 0) or 0)
                     raw['rushing_tds'] += (row.get('rushing_tds', 0) or 0)
-                    raw['fumbles_lost'] += (row.get('fumbles_lost', 0) or 0)
+                    raw['fumbles_lost'] += fumbles_lost(row)
                 elif position in ['RB', 'WR']:
                     raw['rushing_yards'] += (row.get('rushing_yards', 0) or 0)
                     raw['rushing_tds'] += (row.get('rushing_tds', 0) or 0)
                     raw['receiving_yards'] += (row.get('receiving_yards', 0) or 0)
                     raw['receiving_tds'] += (row.get('receiving_tds', 0) or 0)
                     raw['receptions'] += (row.get('receptions', 0) or 0)
-                    raw['fumbles_lost'] += (row.get('fumbles_lost', 0) or 0)
+                    raw['fumbles_lost'] += fumbles_lost(row)
                 elif position == 'TE':
                     raw['receptions'] += (row.get('receptions', 0) or 0)
                     raw['receiving_yards'] += (row.get('receiving_yards', 0) or 0)
                     raw['receiving_tds'] += (row.get('receiving_tds', 0) or 0)
-                    raw['fumbles_lost'] += (row.get('fumbles_lost', 0) or 0)
+                    raw['fumbles_lost'] += fumbles_lost(row)
             
             if position == 'QB':
                 weekly['qb_points'] += pts
