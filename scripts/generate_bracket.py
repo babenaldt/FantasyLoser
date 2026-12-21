@@ -17,6 +17,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from chopped_rules import FINAL_WEEK, load_verified_weeks
 from core_data import ASTRO_DATA_DIR, SleeperAPI, load_sleeper_player_lookup, make_request
 from nfl_week_helper import get_current_nfl_week, get_last_completed_nfl_week
 
@@ -203,9 +204,9 @@ def generate_dynasty_bracket():
 def generate_chopped_final():
     """The two Chopped finalists, derived from the Chopped league itself.
 
-    Chopped teams have empty rosters. Right after a chop the victim's roster
-    is not yet emptied, so with three rostered teams the lowest scorer from
-    the last completed week is the one who just went home. (The survival
+    Once Week 14 is over the finalists are its two highest scorers. Rosters
+    can't decide it: the Week 14 victim's is not emptied right away, and the
+    runner-up's is emptied after the final. (The survival
     odds file cannot be used here: in CI it is written after this script.)
     """
     api = SleeperAPI(CHOPPED_LEAGUE_ID)
@@ -213,19 +214,20 @@ def generate_chopped_final():
     waiver_budget = (league.get("settings") or {}).get("waiver_budget") or 150
     owners, rosters = _owner_map(api)
     alive = [r for r in rosters if r.get("players")]
-    final_week = 15
+    final_week = FINAL_WEEK
     current_week = get_current_nfl_week()
     last_completed = get_last_completed_nfl_week()
     week14_scores = _week_scores(api, 14) if current_week >= 14 else {}
+    # Sleeper undercounts past Chopped weeks after a roster-position change,
+    # so the verified snapshot wins when there is one.
+    for rid, team in load_verified_weeks().get(14, {}).items():
+        week14_scores[int(rid)] = team.get("points")
     final_scores = _week_scores(api, final_week) if final_week <= current_week else {}
 
     pending = False
-    if len(alive) == 3 and last_completed >= 14:
-        # Week 14 is over: its lowest scorer is the last chop, even before
-        # the commissioner empties that roster.
-        alive = sorted(
-            alive, key=lambda r: -(week14_scores.get(r["roster_id"]) or 0)
-        )[:2]
+    if last_completed >= 14:
+        played = [r for r in rosters if (week14_scores.get(r["roster_id"]) or 0) > 0]
+        alive = sorted(played, key=lambda r: -week14_scores[r["roster_id"]])[:2]
     elif len(alive) == 3 and current_week == 14:
         # Week 14 still being played: show all three, finalists not set.
         pending = True

@@ -20,6 +20,7 @@ from core_data import (
     OUTPUT_DIR, ASTRO_DATA_DIR, load_sleeper_player_lookup
 )
 from nfl_week_helper import get_last_completed_nfl_week
+from chopped_rules import FINAL_WEEK
 from chopped_week import next_week_bye_risks, proj_points
 
 # League configurations (must match generate_season_stats.py)
@@ -516,6 +517,9 @@ def generate_weekly_review(league_key, league_config):
         return 2 if w <= double_elim_weeks else 1
 
     last_completed = get_last_completed_nfl_week()
+    if league_type == 'chopped':
+        # The league ends with the final; later NFL weeks are not Chopped weeks.
+        last_completed = min(last_completed, FINAL_WEEK)
     print(f"    Last completed week: {last_completed}")
 
     if last_completed <= 0:
@@ -624,7 +628,7 @@ def generate_weekly_review(league_key, league_config):
     # current ones). Same projection-optimal logic as the weekly brief's
     # NEXT WEEK BYE RISKS: optimal lineup with full roster vs bye players
     # removed, using last completed week's projections as the quality proxy.
-    if league_type == 'chopped' and weeks_data:
+    if league_type == 'chopped' and weeks_data and last_completed < FINAL_WEEK:
         try:
             _players_full = SleeperAPI.get_all_players() or {}
             _proj_rows = make_request(

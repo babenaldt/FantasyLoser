@@ -7,8 +7,10 @@ import requests
 from datetime import datetime
 from core_data import (
     ensure_directories, save_json, calculate_fantasy_points,
+    fumbles_lost, interceptions_thrown,
     OUTPUT_DIR, ASTRO_DATA_DIR, ROSTERABLE_POSITIONS
 )
+from xcheck import norm_name
 # from player_detail_generator import generate_player_detail_page
 import os
 
@@ -147,7 +149,6 @@ def generate_player_stats_json():
     # Team code normalization (Sleeper -> NFL)
     TEAM_CODE_MAP = {
         'LAR': 'LA',   # LA Rams
-        'JAX': 'JAC',  # Jacksonville Jaguars
     }
     
     def normalize_team(team_code):
@@ -156,7 +157,9 @@ def generate_player_stats_json():
             return team_code
         return TEAM_CODE_MAP.get(team_code, team_code)
     
-    player_ownership = {}  # (name, team) -> {'dynasty_owner': str, 'chopped_owner': str}
+    # Names are compared without suffixes or punctuation: nflverse has
+    # "Oronde Gadsden II" where Sleeper has "Oronde Gadsden".
+    player_ownership = {}  # (normalized name, team) -> {'dynasty_owner': str, 'chopped_owner': str}
     
     try:
         # Load Sleeper player mapping
@@ -168,28 +171,11 @@ def generate_player_stats_json():
         print(f"  Loaded {len(sleeper_players)} players from Sleeper database")
         
         # Load Dynasty league rosters
-        # Note: Dynasty leagues have null players in rosters API, so use week 1 matchups instead
         dynasty_api = SleeperAPI(dynasty_league_id)
         dynasty_users = dynasty_api.get_users() or []
         dynasty_user_map = {u['user_id']: u['display_name'] for u in dynasty_users}
         
-        # Get rosters from week 1 matchups (more reliable for Dynasty leagues)
-        dynasty_matchups = dynasty_api.get_matchups(1) or []
-        # Get rosters to map roster_id to owner_id
-        dynasty_rosters_api = dynasty_api.get_rosters() or []
-        dynasty_roster_to_owner = {r['roster_id']: r['owner_id'] for r in dynasty_rosters_api if r}
-        
-        # Convert matchups to roster format
-        dynasty_rosters = []
-        for matchup in dynasty_matchups:
-            if matchup and matchup.get('players'):
-                roster_id = matchup.get('roster_id')
-                owner_id = dynasty_roster_to_owner.get(roster_id)
-                if owner_id:
-                    dynasty_rosters.append({
-                        'owner_id': owner_id,
-                        'players': matchup['players']
-                    })
+        dynasty_rosters = dynasty_api.get_rosters() or []
         
         # Load Chopped league rosters
         chopped_api = SleeperAPI(chopped_league_id)
@@ -220,7 +206,7 @@ def generate_player_stats_json():
                         last = last.strip()
                         team = normalize_team(team.strip())
                         full_name = f"{first} {last}"
-                        key = (full_name, team)
+                        key = (norm_name(full_name), team)
                         if key not in player_ownership:
                             player_ownership[key] = {}
                         player_ownership[key]['dynasty_owner'] = owner_name
@@ -251,7 +237,7 @@ def generate_player_stats_json():
                         last = last.strip()
                         team = normalize_team(team.strip())
                         full_name = f"{first} {last}"
-                        key = (full_name, team)
+                        key = (norm_name(full_name), team)
                         if key not in player_ownership:
                             player_ownership[key] = {}
                         player_ownership[key]['chopped_owner'] = owner_name
@@ -277,11 +263,11 @@ def generate_player_stats_json():
             if first and last and team:
                 full_name = f"{first} {last}"
                 # Store with Sleeper team code
-                player_to_sleeper_id[(full_name, team)] = sleeper_id
+                player_to_sleeper_id[(norm_name(full_name), team)] = sleeper_id
                 # Also store with NFL normalized team code
                 nfl_team = normalize_team(team)
                 if nfl_team != team:
-                    player_to_sleeper_id[(full_name, nfl_team)] = sleeper_id
+                    player_to_sleeper_id[(norm_name(full_name), nfl_team)] = sleeper_id
         
         print(f"  Mapped {len(player_to_sleeper_id)} player+team combinations to Sleeper IDs")
         
@@ -338,7 +324,9 @@ def generate_player_stats_json():
         pts = calculate_fantasy_points(row)
         
         week = row.get('week')
-        if week and pts > 0:
+        # Turnovers can push a real game to zero or below; it still counts.
+        turnovers = interceptions_thrown(row) or fumbles_lost(row)
+        if week and (pts > 0 or turnovers):
             player_stats[player_id]['total_points'] += pts
             player_stats[player_id]['games_played'] += 1
             
@@ -356,7 +344,7 @@ def generate_player_stats_json():
                 'passing_yards': row.get('passing_yards', 0) or 0,
                 'passing_tds': row.get('passing_tds', 0) or 0,
                 'passing_2pt': row.get('passing_2pt_conversions', 0) or 0,
-                'interceptions': row.get('interceptions', 0) or 0,
+                'interceptions': interceptions_thrown(row),
                 'rushing_yards': row.get('rushing_yards', 0) or 0,
                 'rushing_tds': row.get('rushing_tds', 0) or 0,
                 'rushing_2pt': row.get('rushing_2pt_conversions', 0) or 0,
@@ -364,7 +352,7 @@ def generate_player_stats_json():
                 'receiving_yards': row.get('receiving_yards', 0) or 0,
                 'receiving_tds': row.get('receiving_tds', 0) or 0,
                 'receiving_2pt': row.get('receiving_2pt_conversions', 0) or 0,
-                'fumbles_lost': row.get('fumbles_lost', 0) or 0,
+                'fumbles_lost': fumbles_lost(row),
                 # Advanced Stats (kept for detail pages if needed, but focus is consistency)
                 'targets': row.get('targets', 0) or 0,
                 'offense_pct': snap_pct,
@@ -373,7 +361,7 @@ def generate_player_stats_json():
             # Get projection for this week if available
             player_name = row.get('player_display_name', 'Unknown')
             team = row.get('team', 'FA')
-            sleeper_id = player_to_sleeper_id.get((player_name, team))
+            sleeper_id = player_to_sleeper_id.get((norm_name(player_name), team))
             projected_points = None
             if sleeper_id and sleeper_id in weekly_projections:
                 projected_points = weekly_projections[sleeper_id].get(week)
@@ -400,7 +388,8 @@ def generate_player_stats_json():
                 continue
             pts = calculate_fantasy_points(row)
             week = row.get('week')
-            if not week or pts <= 0:
+            turnovers = interceptions_thrown(row) or fumbles_lost(row)
+            if not week or (pts <= 0 and not turnovers):
                 continue
             if player_id not in postseason_stats:
                 postseason_stats[player_id] = {
@@ -454,7 +443,7 @@ def generate_player_stats_json():
                     # Get projection for future week
                     player_name = stats['player_name']
                     team = stats['team']
-                    sleeper_id = player_to_sleeper_id.get((player_name, team))
+                    sleeper_id = player_to_sleeper_id.get((norm_name(player_name), team))
                     projected_points = None
                     if sleeper_id and sleeper_id in weekly_projections:
                         projected_points = weekly_projections[sleeper_id].get(week)
@@ -512,7 +501,7 @@ def generate_player_stats_json():
             # Add Ownership Data - use (name, team) key
             player_name = stats['player_name']
             player_team = stats['team']
-            ownership_key = (player_name, player_team)
+            ownership_key = (norm_name(player_name), player_team)
             ownership = player_ownership.get(ownership_key, {})
             
             stats['dynasty_owner'] = ownership.get('dynasty_owner', 'Free Agent')
@@ -520,7 +509,7 @@ def generate_player_stats_json():
             stats['chopped_owner'] = ownership.get('chopped_owner', chopped_default)
 
             # Trend - Compare last 2 games to previous 2 games (excludes bye weeks and future games)
-            played_weeks = [w for w in stats['weekly_points'] if w['points'] is not None and w['points'] > 0]
+            played_weeks = [w for w in stats['weekly_points'] if w['points'] is not None]
             if len(played_weeks) >= 4:
                 # Last 2 games vs previous 2 games
                 last_2 = played_weeks[-2:]
@@ -545,7 +534,7 @@ def generate_player_stats_json():
             
             # Projection accuracy summary
             proj_weeks = [w for w in stats['weekly_points']
-                          if w.get('projected_points') and w['points'] is not None and w['points'] > 0]
+                          if w.get('projected_points') and w['points'] is not None]
             if proj_weeks:
                 avg_proj = sum(w['projected_points'] for w in proj_weeks) / len(proj_weeks)
                 stats['avg_projected'] = round(avg_proj, 2)

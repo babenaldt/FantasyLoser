@@ -15,7 +15,7 @@ import requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from core_data import (
-    calculate_fantasy_points, SCORING_PRESETS, SleeperAPI,
+    calculate_fantasy_points, fumbles_lost, interceptions_thrown, SCORING_PRESETS, SleeperAPI,
     ROSTERABLE_POSITIONS, save_json
 )
 
@@ -121,7 +121,7 @@ def generate_player_archive(weekly_stats, post_stats, schedule_lookup,
 
             pts = calculate_fantasy_points(row)
             week = row.get('week')
-            if not week or pts <= 0:
+            if not week or (pts <= 0 and not (interceptions_thrown(row) or fumbles_lost(row))):
                 continue
 
             opponent = row.get('opponent_team', 'N/A')
@@ -134,7 +134,7 @@ def generate_player_archive(weekly_stats, post_stats, schedule_lookup,
                 'passing_yards': row.get('passing_yards', 0) or 0,
                 'passing_tds': row.get('passing_tds', 0) or 0,
                 'passing_2pt': row.get('passing_2pt_conversions', 0) or 0,
-                'interceptions': row.get('interceptions', 0) or 0,
+                'interceptions': interceptions_thrown(row),
                 'rushing_yards': row.get('rushing_yards', 0) or 0,
                 'rushing_tds': row.get('rushing_tds', 0) or 0,
                 'rushing_2pt': row.get('rushing_2pt_conversions', 0) or 0,
@@ -142,7 +142,7 @@ def generate_player_archive(weekly_stats, post_stats, schedule_lookup,
                 'receiving_yards': row.get('receiving_yards', 0) or 0,
                 'receiving_tds': row.get('receiving_tds', 0) or 0,
                 'receiving_2pt': row.get('receiving_2pt_conversions', 0) or 0,
-                'fumbles_lost': row.get('fumbles_lost', 0) or 0,
+                'fumbles_lost': fumbles_lost(row),
                 'targets': row.get('targets', 0) or 0,
                 'offense_pct': snap_pct,
             }
@@ -651,22 +651,22 @@ def generate_defense_archive(weekly_stats, post_stats):
                     if position == 'QB':
                         raw['passing_yards'] += (row.get('passing_yards', 0) or 0)
                         raw['passing_tds'] += (row.get('passing_tds', 0) or 0)
-                        raw['interceptions'] += (row.get('interceptions', 0) or 0)
+                        raw['interceptions'] += interceptions_thrown(row)
                         raw['rushing_yards'] += (row.get('rushing_yards', 0) or 0)
                         raw['rushing_tds'] += (row.get('rushing_tds', 0) or 0)
-                        raw['fumbles_lost'] += (row.get('fumbles_lost', 0) or 0)
+                        raw['fumbles_lost'] += fumbles_lost(row)
                     elif position in ['RB', 'WR']:
                         raw['rushing_yards'] += (row.get('rushing_yards', 0) or 0)
                         raw['rushing_tds'] += (row.get('rushing_tds', 0) or 0)
                         raw['receiving_yards'] += (row.get('receiving_yards', 0) or 0)
                         raw['receiving_tds'] += (row.get('receiving_tds', 0) or 0)
                         raw['receptions'] += (row.get('receptions', 0) or 0)
-                        raw['fumbles_lost'] += (row.get('fumbles_lost', 0) or 0)
+                        raw['fumbles_lost'] += fumbles_lost(row)
                     elif position == 'TE':
                         raw['receptions'] += (row.get('receptions', 0) or 0)
                         raw['receiving_yards'] += (row.get('receiving_yards', 0) or 0)
                         raw['receiving_tds'] += (row.get('receiving_tds', 0) or 0)
-                        raw['fumbles_lost'] += (row.get('fumbles_lost', 0) or 0)
+                        raw['fumbles_lost'] += fumbles_lost(row)
 
     process_rows(weekly_stats, is_postseason=False)
     if post_stats is not None and len(post_stats) > 0:

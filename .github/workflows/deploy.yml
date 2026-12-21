@@ -85,21 +85,27 @@ jobs:
       - name: Restore accumulated timeseries
         # Win-probability and Chopped survival snapshots accumulate across
         # deploys; carry the last deployed copies forward so the history
-        # survives the fresh checkout. Tolerant of 404 before the first
-        # snapshot of a season exists.
+        # survives the fresh checkout. Only start fresh when the site says
+        # the file does not exist. Any other failure stops the deploy, because
+        # publishing an empty file would erase the history for good; the last
+        # good deployment stays up and the next run tries again.
         shell: bash
         run: |
           base_url="https://fantasyloser.pages.dev/data"
           for file in dynasty_winprob_timeseries.json chopped_survival_timeseries.json; do
+            target="website/public/data/$file"
+            status="$(curl --silent --show-error --location --retry 3 --retry-delay 2 \
+              --write-out '%{http_code}' --output "$target" "$base_url/$file")" || status="failed"
             # Cloudflare Pages serves index.html (200) for unknown paths, so
-            # a missing file does not 404 — validate the payload is JSON.
-            if curl --fail --silent --location --retry 3 --retry-delay 2 \
-                "$base_url/$file" --output "website/public/data/$file" \
-                && python3 -m json.tool "website/public/data/$file" > /dev/null 2>&1; then
+            # a missing file usually comes back as HTML rather than a 404.
+            if [ "$status" = "200" ] && python3 -m json.tool "$target" > /dev/null 2>&1; then
               echo "Restored $file from the last deployment"
-            else
+            elif [ "$status" = "404" ] || { [ "$status" = "200" ] && head -c 512 "$target" | grep -qi '<!doctype html'; }; then
               echo "No deployed $file yet; starting fresh"
-              rm -f "website/public/data/$file"
+              rm -f "$target"
+            else
+              echo "::error::Could not restore $file (status: $status); stopping so its history is not erased"
+              exit 1
             fi
           done
 

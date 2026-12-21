@@ -299,6 +299,23 @@ class SleeperAPI:
         return make_request(f"{SleeperAPI.BASE_URL}/players/nfl")
 
 
+def interceptions_thrown(stats):
+    """Interceptions from an nflverse row or an already-normalized stats dict.
+
+    nflverse calls the column passing_interceptions, not interceptions.
+    """
+    return stats.get('passing_interceptions') or stats.get('interceptions') or 0
+
+
+def fumbles_lost(stats):
+    """Fumbles lost from an nflverse row or an already-normalized stats dict.
+
+    nflverse has no fumbles_lost column. fumbles_lost_total also covers returns
+    and aborted snaps, which is how Sleeper scores them.
+    """
+    return stats.get('fumbles_lost_total') or stats.get('fumbles_lost') or 0
+
+
 def calculate_fantasy_points(player_stats, scoring=PPR_SCORING):
     """Calculate fantasy points for a player based on stats."""
     pts = 0
@@ -307,7 +324,7 @@ def calculate_fantasy_points(player_stats, scoring=PPR_SCORING):
     pts += (player_stats.get('passing_yards', 0) or 0) * scoring.get('passing_yards', 0)
     pts += (player_stats.get('passing_tds', 0) or 0) * scoring.get('passing_tds', 0)
     pts += (player_stats.get('passing_2pt_conversions', 0) or 0) * scoring.get('passing_2pt', 0)
-    pts += (player_stats.get('interceptions', 0) or 0) * scoring.get('interceptions', 0)
+    pts += interceptions_thrown(player_stats) * scoring.get('interceptions', 0)
     pts += (player_stats.get('rushing_yards', 0) or 0) * scoring.get('rushing_yards', 0)
     pts += (player_stats.get('rushing_tds', 0) or 0) * scoring.get('rushing_tds', 0)
     pts += (player_stats.get('rushing_2pt_conversions', 0) or 0) * scoring.get('rushing_2pt', 0)
@@ -315,7 +332,7 @@ def calculate_fantasy_points(player_stats, scoring=PPR_SCORING):
     pts += (player_stats.get('receiving_yards', 0) or 0) * scoring.get('receiving_yards', 0)
     pts += (player_stats.get('receiving_tds', 0) or 0) * scoring.get('receiving_tds', 0)
     pts += (player_stats.get('receiving_2pt_conversions', 0) or 0) * scoring.get('receiving_2pt', 0)
-    pts += (player_stats.get('fumbles_lost', 0) or 0) * scoring.get('fumbles_lost', 0)
+    pts += fumbles_lost(player_stats) * scoring.get('fumbles_lost', 0)
     
     # Kicker stats (distance-based FG scoring)
     if 'fg_made' in player_stats or 'fg_0_19' in player_stats:
