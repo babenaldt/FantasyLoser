@@ -89,12 +89,16 @@ let sfCards: any[] = [];
 let finalCard: any = null;
 let connectors: any[] = [];
 if (showBracket) {
-  const feederFor = (sf: any) => {
-    const tbd = [sf.team1, sf.team2].find((t: any) => t.tbd);
-    const label = /^(?:Winner|Loser) (\S+)$/.exec(tbd?.tbd || '')?.[1];
-    return qfRound.matchups.find((m: any) => m.label === label);
-  };
-  const byeTeamFor = (sf: any) => [sf.team1, sf.team2].find((t: any) => !t.tbd);
+  // A semifinal pairs a bye team with a quarterfinal winner. The winner's slot
+  // reads "Winner QF1" until Sleeper fills in the real team, so match on either.
+  const feederOf = (team: any) =>
+    qfRound.matchups.find((m: any) =>
+      team.tbd
+        ? team.tbd === `Winner ${m.label}`
+        : [m.team1, m.team2].some((t: any) => !t.tbd && t.roster_id === team.roster_id)
+    );
+  const feederFor = (sf: any) => feederOf(sf.team1) ?? feederOf(sf.team2);
+  const byeTeamFor = (sf: any) => [sf.team1, sf.team2].find((t: any) => !feederOf(t));
 
   bracketSlots = sfRound.matchups.flatMap((sf: any, i: number) => [
     { kind: 'bye', team: byeTeamFor(sf), sf, x: COL_X[0], cy: SLOT_Y[i * 2] },
