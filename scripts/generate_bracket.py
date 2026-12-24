@@ -256,15 +256,20 @@ def generate_chopped_final():
     }
 
 
-def build_dynasty_rosters(owners, rosters, lookup):
+def build_dynasty_rosters(owners, rosters, lookup, starters_by_roster=None):
     """Each team's players, small enough for a phone widget to fetch.
 
     The Claude iPhone widget cannot call Sleeper, so it reads this file to know
     which ESPN headlines are about a team's players and to show injury tags.
+
+    Starter flags come from the current week's matchups when available: the
+    rosters endpoint's starters lag lineup changes (2026-12-24 it still showed
+    Kyren Williams starting over Travis Etienne Jr. in semifinal week).
     """
     teams = []
     for roster in rosters:
-        starters = set(roster.get("starters") or [])
+        live = (starters_by_roster or {}).get(roster.get("roster_id"))
+        starters = set(live) if live else set(roster.get("starters") or [])
         players = []
         for pid in roster.get("players") or []:
             info = lookup.get(str(pid)) or {}
@@ -295,7 +300,12 @@ def generate_dynasty_rosters():
     lookup = load_sleeper_player_lookup()
     if not lookup:
         lookup = SleeperAPI.get_all_players() or {}
-    data = build_dynasty_rosters(owners, rosters, lookup)
+    starters_by_roster = {}
+    for entry in api.get_matchups(get_current_nfl_week()) or []:
+        starters = [pid for pid in entry.get("starters") or [] if pid and pid != "0"]
+        if starters:
+            starters_by_roster[entry["roster_id"]] = starters
+    data = build_dynasty_rosters(owners, rosters, lookup, starters_by_roster)
     path = os.path.join(ASTRO_DATA_DIR, "dynasty_rosters.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(data, handle, separators=(",", ":"))
