@@ -92,7 +92,7 @@ jobs:
         shell: bash
         run: |
           base_url="https://fantasyloser.pages.dev/data"
-          for file in dynasty_winprob_timeseries.json chopped_survival_timeseries.json; do
+          for file in dynasty_winprob_timeseries.json chopped_survival_timeseries.json chopped_survival_odds.json; do
             target="website/public/data/$file"
             status="$(curl --silent --show-error --location --retry 3 --retry-delay 2 \
               --write-out '%{http_code}' --output "$target" "$base_url/$file")" || status="failed"

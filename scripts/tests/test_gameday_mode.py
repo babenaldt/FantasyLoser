@@ -60,6 +60,11 @@ class GamedayModeTests(unittest.TestCase):
 
             for filename in generate_data.GAMEDAY_CRITICAL_FILES:
                 self.assertTrue(os.path.exists(os.path.join(output_dir, filename)))
+            # The site statically imports chopped_survival_odds.json, but
+            # chopped_week.py stops writing it after the Week 15 final.
+            # Gameday mode must still guarantee the file exists.
+            self.assertTrue(os.path.exists(
+                os.path.join(astro_dir, 'chopped_survival_odds.json')))
 
     def test_gameday_fails_when_a_generator_omits_output(self):
         with tempfile.TemporaryDirectory() as temp_dir:

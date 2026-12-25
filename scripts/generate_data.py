@@ -334,6 +334,12 @@ def generate_gameday():
     generate_bracket()
     generate_title_odds()
     generate_chopped_title_odds()
+    # chopped_week.py writes the real survival odds, but it early-exits
+    # once Chopped ends (Week 15 final) while gameday refreshes keep
+    # running for Dynasty. The site statically imports this file, so
+    # guarantee it exists or every gameday build fails at Astro.
+    ensure_chopped_survival_odds_stub()
+    ensure_chopped_survival_timeseries_stub()
     snapshot_winprob()
     _validate_gameday_outputs()
     print("GAMEDAY DATA GENERATED SUCCESSFULLY!")
