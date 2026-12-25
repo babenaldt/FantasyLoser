@@ -274,8 +274,10 @@ const buildWinprobWeeks = (keep: (label: string) => boolean) =>
     })
     .filter((w) => w.datasets.length)
     .sort((a, b) => a.week - b.week);
-const WINPROB_ORDER = ['QF1', 'QF2', 'SF1', 'SF2', 'Championship', '3rd Place', '5th Place', 'Chopped Final'];
-const dynastyWinprob = buildWinprobWeeks((label) => label !== 'Chopped Final');
+const WINPROB_ORDER = ['QF1', 'QF2', 'SF1', 'SF2', 'Championship', '3rd Place', 'Chopped Final'];
+// 5th Place game is excluded from win probability (Sean, 2026-12-25): no
+// card, no lines, even though older snapshots recorded it.
+const dynastyWinprob = buildWinprobWeeks((label) => label !== 'Chopped Final' && label !== '5th Place');
 const choppedWinprob = buildWinprobWeeks((label) => label === 'Chopped Final');
 const winprobCharts = [
   { id: 'dynasty', weeks: dynastyWinprob },

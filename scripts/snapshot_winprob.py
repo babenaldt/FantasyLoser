@@ -167,6 +167,9 @@ def _dynasty_matchups(week, ctx):
     counters = {}
     for entry in sorted(bracket, key=lambda e: (e["r"], e["m"])):
         placement = entry.get("p")
+        if placement == 5:
+            # 5th-place game is not tracked for win probability (Sean, 2026-12-25)
+            continue
         if placement in PLACEMENT_LABELS and entry["r"] >= 2:
             label = PLACEMENT_LABELS[placement]
         else:
