@@ -24,7 +24,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core_data import ASTRO_DATA_DIR, SleeperAPI, make_request
-from nfl_week_helper import get_last_completed_nfl_week
+from nfl_week_helper import get_current_nfl_week, get_last_completed_nfl_week
 
 DYNASTY_LEAGUE_ID = "1312064104759844864"
 N_SIMS = 20000
@@ -171,8 +171,14 @@ def _simulate_from_regular_season(league, through_week, rng):
     return counts / N_SIMS
 
 
-def _simulate_from_bracket(league, through_week, rng):
-    """Title odds given actual playoff results through a playoff week."""
+def _simulate_from_bracket(league, through_week, rng, live_win_probs=None):
+    """Title odds given actual playoff results through a playoff week.
+
+    live_win_probs optionally maps a bracket matchup id to team1's live
+    win probability for the in-progress round (banked points plus remaining
+    projections); those matchups are decided by that probability instead of
+    a fresh score draw, so the live point moves as games are played.
+    """
     roster_ids = league["roster_ids"]
     index = {rid: i for i, rid in enumerate(roster_ids)}
     n_teams = len(roster_ids)
@@ -215,6 +221,10 @@ def _simulate_from_bracket(league, through_week, rng):
         decided_by = league["playoff_week_start"] + entry["r"] - 1
         if entry.get("w") is not None and decided_by <= through_week:
             winner = np.full(N_SIMS, index[entry["w"]])
+        elif live_win_probs and entry["m"] in live_win_probs:
+            winner = np.where(
+                rng.random(N_SIMS) < live_win_probs[entry["m"]], team_a, team_b
+            )
         else:
             score_a = np.take_along_axis(
                 draws[:, :, round_idx], team_a[:, None], axis=1
@@ -228,6 +238,68 @@ def _simulate_from_bracket(league, through_week, rng):
 
     counts = np.bincount(champion, minlength=n_teams)
     return counts / N_SIMS
+
+
+def _live_odds(league, last_completed):
+    """In-progress-week title odds, or None outside a live playoff week.
+
+    Current-round matchups use the win-probability model (banked points plus
+    remaining projections prorated by quarters left); later rounds simulate
+    from team strength as usual. Sean asked for this 2026-12-26 so the odds
+    graph moves mid-week instead of only on Tuesdays.
+    """
+    current = get_current_nfl_week()
+    playoff_week_start = league["playoff_week_start"]
+    if not playoff_week_start <= current <= playoff_week_start + 2:
+        return None
+    if current <= last_completed:
+        return None  # week already has a completed point
+    path = [e for e in league["bracket"] if e.get("p") in (None, 1)]
+    current_round = current - playoff_week_start + 1
+    live_entries = [
+        e for e in path
+        if e["r"] == current_round and e.get("t1") is not None and e.get("t2") is not None
+    ]
+    if not live_entries:
+        return None
+
+    from snapshot_winprob import (
+        ET,
+        _dynasty_matchups,
+        _kickoffs,
+        _player_teams,
+        _projections,
+    )
+
+    ctx = {
+        "projections": _projections(current),
+        "player_teams": _player_teams(),
+        "kickoffs": _kickoffs(current),
+        "now": datetime.now(ET),
+    }
+    snapshots = _dynasty_matchups(current, ctx)
+    by_pair = {
+        (m["team1"], m["team2"]): m["win_prob_team1"] for m in snapshots.values()
+    }
+    live_win_probs = {}
+    for entry in live_entries:
+        pair = (league["names"].get(entry["t1"]), league["names"].get(entry["t2"]))
+        if pair in by_pair:
+            live_win_probs[entry["m"]] = by_pair[pair]
+    if not live_win_probs:
+        return None
+
+    rng = np.random.default_rng(seed=20261226)
+    odds = _simulate_from_bracket(
+        league, last_completed, rng, live_win_probs=live_win_probs
+    )
+    return {
+        "week": current,
+        "odds": {
+            league["names"][rid]: round(float(odds[i]), 4)
+            for i, rid in enumerate(league["roster_ids"])
+        },
+    }
 
 
 def main():
@@ -257,6 +329,17 @@ def main():
             for name, p in sorted(series[-1]["odds"].items(), key=lambda kv: -kv[1])[:3]
         ))
 
+    try:
+        live = _live_odds(league, last_completed)
+    except Exception as exc:  # the weekly series matters more than the live point
+        print(f"  Warning: live title odds skipped: {exc}")
+        live = None
+    if live:
+        print(f"  Live Week {live['week']}: " + ", ".join(
+            f"{name} {p:.1%}"
+            for name, p in sorted(live["odds"].items(), key=lambda kv: -kv[1])[:4]
+        ))
+
     latest = series[-1]["odds"] if series else {}
     data = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
@@ -269,6 +352,7 @@ def main():
         ),
         "teams": sorted(latest, key=lambda name: -latest[name]),
         "series": series,
+        "live": live,
     }
     os.makedirs(ASTRO_DATA_DIR, exist_ok=True)
     path = os.path.join(ASTRO_DATA_DIR, "dynasty_title_odds.json")

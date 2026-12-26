@@ -134,10 +134,15 @@ const oddsData = titleOddsData as any;
 const oddsSeries = (oddsData.series || []) as any[];
 const showOddsChart = oddsSeries.length >= 2;
 const oddsLastWeek = showOddsChart ? oddsSeries[oddsSeries.length - 1].week : 0;
+// Live in-progress-week point (moves with the win-probability model);
+// rendered hollow with a dashed segment so it doesn't read as a final point.
+const oddsLive =
+  oddsData.live && oddsData.live.week > oddsLastWeek ? oddsData.live : null;
 const oddsLabels = ['Pre', ...Array.from({ length: 17 }, (_, i) => `W${i + 1}`)];
 const oddsPayload = showOddsChart
   ? (oddsData.teams || []).map((name: string, i: number) => {
       const byWeek = new Map(oddsSeries.map((p: any) => [p.week, (p.odds || {})[name] ?? 0]));
+      if (oddsLive) byWeek.set(oddsLive.week, (oddsLive.odds || {})[name] ?? 0);
       const latest = byWeek.get(oddsLastWeek) ?? 0;
       const eliminated = latest <= 0.001;
       const style = teamLineStyle(name);
@@ -149,6 +154,18 @@ const oddsPayload = showOddsChart
         ...style,
         // Out of the running: same team color, dashed.
         borderDash: eliminated ? [4, 4] : undefined,
+        pointRadius: Array.from({ length: 18 }, (_, w) =>
+          oddsLive && w === oddsLive.week ? 5 : (style.pointRadius ?? 0)
+        ),
+        pointBackgroundColor: Array.from({ length: 18 }, (_, w) =>
+          oddsLive && w === oddsLive.week ? 'transparent' : style.borderColor
+        ),
+        segment: oddsLive
+          ? {
+              borderDash: (ctx: any) =>
+                ctx.p1DataIndex === oddsLive.week ? [3, 3] : undefined,
+            }
+          : undefined,
         tension: 0.2,
         spanGaps: false,
       };
@@ -508,7 +525,7 @@ const winprobCharts = [
 )}
 
 <ChartJs />
-<script define:vars={{ oddsLabels, oddsPayload, winprobCharts, choppedOddsLabels, choppedOddsPayload }}>
+<script define:vars={{ oddsLabels, oddsPayload, oddsLiveWeek: oddsLive ? oddsLive.week : null, winprobCharts, choppedOddsLabels, choppedOddsPayload }}>
   const pctTick = (value) => `${value}%`;
 
   const oddsCanvas = document.getElementById('oddsChart');
@@ -530,7 +547,9 @@ const winprobCharts = [
           legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
           tooltip: {
             callbacks: {
-              label: (item) => `${item.dataset.label}: ${item.parsed.y.toFixed(1)}%`,
+              label: (item) =>
+                `${item.dataset.label}: ${item.parsed.y.toFixed(1)}%` +
+                (item.dataIndex === oddsLiveWeek ? ' (live)' : ''),
             },
           },
         },
